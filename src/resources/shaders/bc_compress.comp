@@ -1,0 +1,322 @@
+#version 430 core
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+uniform sampler2D uSrcTex;
+uniform int uMipLevel;
+uniform int uWidth;
+uniform int uHeight;
+uniform int uBlocksX;
+uniform int uBlocksY;
+uniform int uMode; // 0 = BC7 Mode-6, 1 = BC3 (DXT5)
+
+layout(std430, binding = 0) writeonly buffer OutBlocks {
+    uvec4 blocks[];
+};
+
+const float BC7_W[16] = float[16](
+    0.0, 4.0, 9.0, 13.0, 17.0, 21.0, 26.0, 30.0,
+    34.0, 38.0, 43.0, 47.0, 51.0, 55.0, 60.0, 64.0
+);
+
+void putBits(inout uvec4 dst, inout uint bitPos, uint val, uint count) {
+    uint word = bitPos >> 5u;
+    uint off = bitPos & 31u;
+    uint mask = (count == 32u) ? 0xFFFFFFFFu : ((1u << count) - 1u);
+    uint v = val & mask;
+    dst[word] |= (v << off);
+    uint endBit = off + count;
+    if (endBit > 32u && word < 3u) {
+        dst[word + 1u] |= (v >> (32u - off));
+    }
+    bitPos += count;
+}
+
+uint nearestBc7Index(float dotVal, float invLenSq64) {
+    float q = clamp(round(dotVal * invLenSq64), 0.0, 64.0);
+    uint ix = uint(clamp(int(round(q * 0.234375)), 0, 15)); // 15/64 = 0.234375
+    if (ix < 15u && abs(q - BC7_W[ix + 1u]) < abs(q - BC7_W[ix])) {
+        ix++;
+    } else if (ix > 0u && abs(q - BC7_W[ix - 1u]) < abs(q - BC7_W[ix])) {
+        ix--;
+    }
+    return ix;
+}
+
+uint quant7(float v8, uint pBit) {
+    int q = (int(clamp(round(v8), 0.0, 255.0)) - int(pBit) + 1) >> 1;
+    return uint(clamp(q, 0, 127));
+}
+
+int pBitErr(float v8, uint pBit) {
+    int iv = int(clamp(round(v8), 0.0, 255.0));
+    int q = clamp((iv - int(pBit) + 1) >> 1, 0, 127);
+    int d = iv - ((q << 1) | int(pBit));
+    return d * d;
+}
+
+uvec4 encodeBc7Mode6(vec4 texels[16]) {
+    vec4 minC = texels[0];
+    vec4 maxC = texels[0];
+    vec4 sumC = texels[0];
+    for (int i = 1; i < 16; i++) {
+        vec4 c = texels[i];
+        minC = min(minC, c);
+        maxC = max(maxC, c);
+        sumC += c;
+    }
+
+    uvec4 outBlock = uvec4(0u);
+    uint bitPos = 0u;
+
+    vec4 diff = maxC - minC;
+    if (dot(diff, diff) < 0.01) {
+        uvec4 iv = uvec4(clamp(round(minC), 0.0, 255.0));
+        uint p0 = iv.r & 1u;
+        uvec4 q0 = uvec4(quant7(minC.r, p0), quant7(minC.g, p0), quant7(minC.b, p0), quant7(minC.a, p0));
+        putBits(outBlock, bitPos, 0x40u, 7u);
+        putBits(outBlock, bitPos, q0.r, 7u); putBits(outBlock, bitPos, q0.r, 7u);
+        putBits(outBlock, bitPos, q0.g, 7u); putBits(outBlock, bitPos, q0.g, 7u);
+        putBits(outBlock, bitPos, q0.b, 7u); putBits(outBlock, bitPos, q0.b, 7u);
+        putBits(outBlock, bitPos, q0.a, 7u); putBits(outBlock, bitPos, q0.a, 7u);
+        putBits(outBlock, bitPos, p0, 1u);
+        putBits(outBlock, bitPos, p0, 1u);
+        // All 16 indices are 0 -> bits 65..127 remain 0
+        return outBlock;
+    }
+
+    vec4 meanC = sumC * 0.0625;
+    vec4 maj = vec4(0.0);
+    if (diff.r >= diff.g && diff.r >= diff.b && diff.r >= diff.a) maj.r = 1.0;
+    else if (diff.g >= diff.b && diff.g >= diff.a) maj.g = 1.0;
+    else if (diff.b >= diff.a) maj.b = 1.0;
+    else maj.a = 1.0;
+
+    vec4 cov = vec4(0.0);
+    for (int i = 0; i < 16; i++) {
+        vec4 x = texels[i] - meanC;
+        cov += x * dot(x, maj);
+    }
+    // Refine principal axis once (power iteration)
+    float covLen = length(cov);
+    if (covLen > 1e-4) {
+        maj = cov / covLen;
+    }
+
+    float minProj = 1e9;
+    float maxProj = -1e9;
+    vec4 e0 = meanC;
+    vec4 e1 = meanC;
+    for (int i = 0; i < 16; i++) {
+        float pr = dot(texels[i] - meanC, maj);
+        if (pr < minProj) { minProj = pr; e0 = texels[i]; }
+        if (pr > maxProj) { maxProj = pr; e1 = texels[i]; }
+    }
+    e0 = clamp(e0, 0.0, 255.0);
+    e1 = clamp(e1, 0.0, 255.0);
+
+    uint idx[16];
+    for (int pass = 0; pass < 2; pass++) {
+        vec4 axis = e1 - e0;
+        float lenSq = dot(axis, axis);
+        if (lenSq < 1e-4) {
+            for (int i = 0; i < 16; i++) idx[i] = 0u;
+            break;
+        }
+        float inv64 = 64.0 / lenSq;
+        for (int i = 0; i < 16; i++) {
+            idx[i] = nearestBc7Index(dot(texels[i] - e0, axis), inv64);
+        }
+        if (pass == 0) {
+            float s00 = 0.0, s01 = 0.0, s11 = 0.0;
+            vec4 b0 = vec4(0.0), b1 = vec4(0.0);
+            for (int i = 0; i < 16; i++) {
+                float w1 = BC7_W[idx[i]] * 0.015625;
+                float w0 = 1.0 - w1;
+                s00 += w0 * w0;
+                s01 += w0 * w1;
+                s11 += w1 * w1;
+                b0 += w0 * texels[i];
+                b1 += w1 * texels[i];
+            }
+            float det = s00 * s11 - s01 * s01;
+            if (det > 1e-5) {
+                float invDet = 1.0 / det;
+                e0 = clamp((s11 * b0 - s01 * b1) * invDet, 0.0, 255.0);
+                e1 = clamp((s00 * b1 - s01 * b0) * invDet, 0.0, 255.0);
+            }
+        }
+    }
+
+    if ((idx[0] & 8u) != 0u) {
+        vec4 tmp = e0; e0 = e1; e1 = tmp;
+        for (int i = 0; i < 16; i++) idx[i] = 15u - idx[i];
+    }
+
+    int err0p0 = pBitErr(e0.r, 0u) + pBitErr(e0.g, 0u) + pBitErr(e0.b, 0u) + pBitErr(e0.a, 0u);
+    int err0p1 = pBitErr(e0.r, 1u) + pBitErr(e0.g, 1u) + pBitErr(e0.b, 1u) + pBitErr(e0.a, 1u);
+    uint p0 = (err0p1 < err0p0) ? 1u : 0u;
+
+    int err1p0 = pBitErr(e1.r, 0u) + pBitErr(e1.g, 0u) + pBitErr(e1.b, 0u) + pBitErr(e1.a, 0u);
+    int err1p1 = pBitErr(e1.r, 1u) + pBitErr(e1.g, 1u) + pBitErr(e1.b, 1u) + pBitErr(e1.a, 1u);
+    uint p1 = (err1p1 < err1p0) ? 1u : 0u;
+
+    uvec4 q0 = uvec4(quant7(e0.r, p0), quant7(e0.g, p0), quant7(e0.b, p0), quant7(e0.a, p0));
+    uvec4 q1 = uvec4(quant7(e1.r, p1), quant7(e1.g, p1), quant7(e1.b, p1), quant7(e1.a, p1));
+
+    vec4 dec0 = vec4((q0 << 1u) | uvec4(p0));
+    vec4 dec1 = vec4((q1 << 1u) | uvec4(p1));
+    vec4 dAxis = dec1 - dec0;
+    float dLenSq = dot(dAxis, dAxis);
+    if (dLenSq > 1e-4) {
+        float inv64 = 64.0 / dLenSq;
+        for (int i = 0; i < 16; i++) {
+            idx[i] = nearestBc7Index(dot(texels[i] - dec0, dAxis), inv64);
+        }
+        if ((idx[0] & 8u) != 0u) {
+            uvec4 tq = q0; q0 = q1; q1 = tq;
+            uint tp = p0; p0 = p1; p1 = tp;
+            for (int i = 0; i < 16; i++) idx[i] = 15u - idx[i];
+        }
+    }
+
+    putBits(outBlock, bitPos, 0x40u, 7u);
+    putBits(outBlock, bitPos, q0.r, 7u); putBits(outBlock, bitPos, q1.r, 7u);
+    putBits(outBlock, bitPos, q0.g, 7u); putBits(outBlock, bitPos, q1.g, 7u);
+    putBits(outBlock, bitPos, q0.b, 7u); putBits(outBlock, bitPos, q1.b, 7u);
+    putBits(outBlock, bitPos, q0.a, 7u); putBits(outBlock, bitPos, q1.a, 7u);
+    putBits(outBlock, bitPos, p0, 1u);
+    putBits(outBlock, bitPos, p1, 1u);
+    putBits(outBlock, bitPos, idx[0] & 7u, 3u);
+    for (int i = 1; i < 16; i++) {
+        putBits(outBlock, bitPos, idx[i] & 15u, 4u);
+    }
+    return outBlock;
+}
+
+uint packRgb565(vec3 c) {
+    uint r = uint(clamp(int(round(c.r)), 0, 255)) >> 3u;
+    uint g = uint(clamp(int(round(c.g)), 0, 255)) >> 2u;
+    uint b = uint(clamp(int(round(c.b)), 0, 255)) >> 3u;
+    return (r << 11u) | (g << 5u) | b;
+}
+
+vec3 decodeRgb565(uint c) {
+    uint r5 = (c >> 11u) & 31u;
+    uint g6 = (c >> 5u) & 63u;
+    uint b5 = c & 31u;
+    return vec3(float((r5 << 3u) | (r5 >> 2u)), float((g6 << 2u) | (g6 >> 4u)), float((b5 << 3u) | (b5 >> 2u)));
+}
+
+uvec4 encodeBc3(vec4 texels[16]) {
+    uvec4 outBlock = uvec4(0u);
+    uint bitPos = 0u;
+
+    float minA = texels[0].a;
+    float maxA = texels[0].a;
+    vec3 minRgb = texels[0].rgb;
+    vec3 maxRgb = texels[0].rgb;
+    vec3 sumRgb = texels[0].rgb;
+    for (int i = 1; i < 16; i++) {
+        float a = texels[i].a;
+        minA = min(minA, a);
+        maxA = max(maxA, a);
+        vec3 rgb = texels[i].rgb;
+        minRgb = min(minRgb, rgb);
+        maxRgb = max(maxRgb, rgb);
+        sumRgb += rgb;
+    }
+
+    uint a0 = uint(clamp(int(round(maxA)), 0, 255));
+    uint a1 = uint(clamp(int(round(minA)), 0, 255));
+    putBits(outBlock, bitPos, a0, 8u);
+    putBits(outBlock, bitPos, a1, 8u);
+
+    if (a0 > a1) {
+        float apal[8];
+        apal[0] = float(a0);
+        apal[1] = float(a1);
+        for (int k = 1; k <= 6; k++) {
+            apal[1 + k] = floor(((7.0 - float(k)) * float(a0) + float(k) * float(a1)) / 7.0);
+        }
+        for (int i = 0; i < 16; i++) {
+            float av = texels[i].a;
+            uint best = 0u;
+            float bestD = 1e9;
+            for (uint k = 0u; k < 8u; k++) {
+                float d = abs(av - apal[k]);
+                if (d < bestD) { bestD = d; best = k; }
+            }
+            putBits(outBlock, bitPos, best, 3u);
+        }
+    } else {
+        bitPos += 48u; // all alpha indices = 0
+    }
+
+    // Color block: choose correlated diagonal via principal axis
+    vec3 meanRgb = sumRgb * 0.0625;
+    vec3 diff = maxRgb - minRgb;
+    vec3 maj = (diff.r >= diff.g && diff.r >= diff.b) ? vec3(1.0, 0.0, 0.0)
+             : (diff.g >= diff.b) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    vec3 cov = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+        vec3 x = texels[i].rgb - meanRgb;
+        cov += x * dot(x, maj);
+    }
+    vec3 e0 = vec3(cov.r >= 0.0 ? maxRgb.r : minRgb.r, cov.g >= 0.0 ? maxRgb.g : minRgb.g, cov.b >= 0.0 ? maxRgb.b : minRgb.b);
+    vec3 e1 = vec3(cov.r >= 0.0 ? minRgb.r : maxRgb.r, cov.g >= 0.0 ? minRgb.g : maxRgb.g, cov.b >= 0.0 ? minRgb.b : maxRgb.b);
+
+    uint c0 = packRgb565(e0);
+    uint c1 = packRgb565(e1);
+    if (c0 < c1) {
+        uint tc = c0; c0 = c1; c1 = tc;
+    }
+
+    putBits(outBlock, bitPos, c0, 16u);
+    putBits(outBlock, bitPos, c1, 16u);
+
+    if (c0 != c1) {
+        vec3 cpal[4];
+        cpal[0] = decodeRgb565(c0);
+        cpal[1] = decodeRgb565(c1);
+        cpal[2] = floor((2.0 * cpal[0] + cpal[1]) / 3.0);
+        cpal[3] = floor((cpal[0] + 2.0 * cpal[1]) / 3.0);
+        for (int i = 0; i < 16; i++) {
+            vec3 rgb = texels[i].rgb;
+            uint best = 0u;
+            float bestD = 1e9;
+            for (uint k = 0u; k < 4u; k++) {
+                vec3 dr = rgb - cpal[k];
+                float d = dot(dr, dr);
+                if (d < bestD) { bestD = d; best = k; }
+            }
+            putBits(outBlock, bitPos, best, 2u);
+        }
+    }
+    return outBlock;
+}
+
+void main() {
+    int bx = int(gl_GlobalInvocationID.x);
+    int by = int(gl_GlobalInvocationID.y);
+    if (bx >= uBlocksX || by >= uBlocksY) {
+        return;
+    }
+
+    int pxBase = bx * 4;
+    int pyBase = by * 4;
+    int maxX = max(0, uWidth - 1);
+    int maxY = max(0, uHeight - 1);
+
+    vec4 texels[16];
+    int p = 0;
+    for (int dy = 0; dy < 4; dy++) {
+        int sy = min(maxY, pyBase + dy);
+        for (int dx = 0; dx < 4; dx++) {
+            int sx = min(maxX, pxBase + dx);
+            texels[p++] = texelFetch(uSrcTex, ivec2(sx, sy), uMipLevel) * 255.0;
+        }
+    }
+
+    blocks[by * uBlocksX + bx] = (uMode == 0) ? encodeBc7Mode6(texels) : encodeBc3(texels);
+}

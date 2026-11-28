@@ -1,0 +1,16 @@
+tools/
+raw_sources/
+decompiled/
+build/
+temp_backup/
+src/vpak_compiler/
+*.jar
+*.zip
+*.bin
+*.dds
+*.fbx
+*.glb
+*.log
+*.jpg
+*.png
+!src/resources/workshop/*.png

@@ -1,0 +1,217 @@
+#version 430
+layout(local_size_x = 64) in;
+
+struct LodEntry {
+    uvec4 lod0;     // firstIndex, indexCount, baseVertex, flags (bit0=alphaCutout, bit1=thinArch, bit2=emissive)
+    uvec4 lod1;     // firstIndex, indexCount, baseVertex, valid
+    uvec4 lod2;     // firstIndex, indexCount, baseVertex, pad
+    vec4  aabbMin;  // xyz, pad
+    vec4  aabbMax;  // xyz, pad
+};
+
+layout(std430, binding = 0) readonly buffer RunsBuf {
+    uint runsData[];
+};
+
+layout(std430, binding = 1) readonly buffer LodTableBuf {
+    LodEntry lods[];
+};
+
+layout(std430, binding = 2) buffer CmdsBuf {
+    uint cmdsData[];
+};
+
+uniform samplerBuffer uPlantSlots;   // unit 48 (RG32F)
+uniform samplerBuffer uMeshRecords;  // unit 89 (RGBA32F)
+
+uniform uint  uRunsIntOffset;
+uniform uint  uCmdsIntOffset;
+uniform uint  uTotalCommands;
+uniform uint  uLodTableSize;
+
+uniform vec4  uFrustum[6];
+uniform vec3  uEye;
+uniform float uLod0Dist;
+uniform float uLod1Dist;
+uniform int   uIsShadowPass;
+uniform int   uShadowCullEnabled;
+uniform float uShadowMinSize;
+uniform float uShadowMaxDist;
+uniform int   uHasFrustum;
+uniform int   uIsOutlinePass;
+uniform float uSubPixelCullRatio;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uTotalCommands) {
+        return;
+    }
+
+    uint cmdBase = uCmdsIntOffset + idx * 5u;
+    uint instCount = cmdsData[cmdBase + 1u];
+    if (instCount == 0u) {
+        return;
+    }
+
+    uint baseInstance = cmdsData[cmdBase + 4u];
+    uint runBase = uRunsIntOffset + baseInstance * 4u;
+    int meshRecordIdx = int(runsData[runBase]);
+    int slotBase = int(runsData[runBase + 1u]);
+
+    // First instance holds the PackModel index at slot texel 4.x (MODEL_INDEX = 8)
+    int t0 = slotBase * 10;
+    int modelIdx = floatBitsToInt(texelFetch(uPlantSlots, t0 + 4).x);
+    if (modelIdx < 0 || uint(modelIdx) >= uLodTableSize) {
+        return;
+    }
+
+    LodEntry e = lods[modelIdx];
+    if (e.lod1.w == 0u) {
+        // Entry not registered; leave draw command untouched
+        return;
+    }
+
+    uint modelFlags = e.lod0.w;
+    bool isThinArch = (modelFlags & 2u) != 0u;
+    bool hasEmissive = (modelFlags & 4u) != 0u;
+
+    vec3 chunkPos = texelFetch(uMeshRecords, meshRecordIdx * 3).xyz;
+    vec3 localCenter = 0.5 * (e.aabbMin.xyz + e.aabbMax.xyz);
+    vec3 localExtent = 0.5 * (e.aabbMax.xyz - e.aabbMin.xyz);
+
+    vec3 uMin = vec3(1e20);
+    vec3 uMax = vec3(-1e20);
+    float minDist = 1e20;
+    float maxExtent = 0.0;
+
+    if (instCount == 1u) {
+        vec2 p0 = texelFetch(uPlantSlots, t0).xy;
+        vec2 p1 = texelFetch(uPlantSlots, t0 + 1).xy;
+        vec2 p2 = texelFetch(uPlantSlots, t0 + 2).xy;
+
+        vec3 foot = vec3(p0.x, p0.y, p1.x);
+        float c = p1.y;
+        float s = p2.x;
+        float sc = abs(p2.y);
+
+        vec3 cScaled = localCenter * sc;
+        vec3 eScaled = localExtent * sc;
+        vec3 worldCenter = chunkPos + foot + vec3(
+            cScaled.x * c - cScaled.z * s,
+            cScaled.y,
+            cScaled.x * s + cScaled.z * c
+        );
+        vec3 rotExtent = vec3(
+            abs(c) * eScaled.x + abs(s) * eScaled.z,
+            eScaled.y,
+            abs(s) * eScaled.x + abs(c) * eScaled.z
+        );
+        uMin = worldCenter - rotExtent;
+        uMax = worldCenter + rotExtent;
+        minDist = length(worldCenter - uEye);
+        maxExtent = length(eScaled) * 2.0;
+    } else {
+        uint kLimit = min(instCount, 256u);
+        for (uint k = 0u; k < kLimit; k++) {
+            int tk = (slotBase + int(k)) * 10;
+            vec2 p0 = texelFetch(uPlantSlots, tk).xy;      // foot.x, foot.y
+            vec2 p1 = texelFetch(uPlantSlots, tk + 1).xy;  // foot.z, cos
+            vec2 p2 = texelFetch(uPlantSlots, tk + 2).xy;  // sin, scale
+
+            vec3 foot = vec3(p0.x, p0.y, p1.x);
+            float c = p1.y;
+            float s = p2.x;
+            float sc = abs(p2.y);
+
+            vec3 cScaled = localCenter * sc;
+            vec3 eScaled = localExtent * sc;
+
+            // Match pack_model.glsl XZ rotation: (x*c - z*s, y, x*s + z*c)
+            vec3 worldCenter = chunkPos + foot + vec3(
+                cScaled.x * c - cScaled.z * s,
+                cScaled.y,
+                cScaled.x * s + cScaled.z * c
+            );
+            vec3 rotExtent = vec3(
+                abs(c) * eScaled.x + abs(s) * eScaled.z,
+                eScaled.y,
+                abs(s) * eScaled.x + abs(c) * eScaled.z
+            );
+
+            uMin = min(uMin, worldCenter - rotExtent);
+            uMax = max(uMax, worldCenter + rotExtent);
+
+            float d = length(worldCenter - uEye);
+            minDist = min(minDist, d);
+            maxExtent = max(maxExtent, length(eScaled) * 2.0);
+        }
+    }
+
+    // Terrain relief Y safety padding so slopes never falsely frustum-cull valid props
+    uMin -= vec3(0.5, 2.5, 0.5);
+    uMax += vec3(0.5, 2.5, 0.5);
+
+    float effLod0Dist = isThinArch ? (uLod0Dist * 1.25) : uLod0Dist;
+    float effLod1Dist = isThinArch ? (uLod1Dist * 1.25) : uLod1Dist;
+
+    if (uIsShadowPass == 0) {
+        if (uHasFrustum != 0) {
+            for (int p = 0; p < 6; p++) {
+                vec4 plane = uFrustum[p];
+                vec3 pVert = vec3(
+                    plane.x >= 0.0 ? uMax.x : uMin.x,
+                    plane.y >= 0.0 ? uMax.y : uMin.y,
+                    plane.z >= 0.0 ? uMax.z : uMin.z
+                );
+                if (dot(plane.xyz, pVert) + plane.w < 0.0) {
+                    cmdsData[cmdBase + 1u] = 0u; // Frustum culled
+                    return;
+                }
+            }
+        }
+
+        // Sub-pixel micro-prop culling beyond LOD1 range (never culls thin architecture, emissives, or outlines)
+        if (uIsOutlinePass == 0 && !isThinArch && !hasEmissive
+            && uSubPixelCullRatio > 0.0 && minDist > effLod1Dist && maxExtent < 0.85) {
+            if (maxExtent < minDist * uSubPixelCullRatio) {
+                cmdsData[cmdBase + 1u] = 0u;
+                return;
+            }
+        }
+
+        uvec3 sel = (minDist <= effLod0Dist) ? e.lod0.xyz
+                  : (minDist <= effLod1Dist) ? e.lod1.xyz
+                  : e.lod2.xyz;
+
+        cmdsData[cmdBase]      = sel.y; // count
+        cmdsData[cmdBase + 2u] = sel.x; // firstIndex
+        cmdsData[cmdBase + 3u] = sel.z; // baseVertex
+    } else {
+        if (uShadowCullEnabled != 0) {
+            if (minDist > uShadowMaxDist || (!isThinArch && maxExtent < uShadowMinSize)) {
+                cmdsData[cmdBase + 1u] = 0u;
+                return;
+            }
+            if (uHasFrustum != 0) {
+                for (int p = 0; p < 6; p++) {
+                    if (p == 4) continue; // Keep tall casters between sun and near plane
+                    vec4 plane = uFrustum[p];
+                    vec3 pVert = vec3(
+                        plane.x >= 0.0 ? uMax.x : uMin.x,
+                        plane.y >= 0.0 ? uMax.y : uMin.y,
+                        plane.z >= 0.0 ? uMax.z : uMin.z
+                    );
+                    if (dot(plane.xyz, pVert) + plane.w < 0.0) {
+                        cmdsData[cmdBase + 1u] = 0u;
+                        return;
+                    }
+                }
+            }
+        }
+
+        uvec3 sel = (minDist <= effLod0Dist * 0.75) ? e.lod1.xyz : e.lod2.xyz;
+        cmdsData[cmdBase]      = sel.y;
+        cmdsData[cmdBase + 2u] = sel.x;
+        cmdsData[cmdBase + 3u] = sel.z;
+    }
+}

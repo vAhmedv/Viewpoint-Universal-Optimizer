@@ -1,0 +1,39 @@
+#version 430 core
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(rgba8, binding = 0) uniform readonly image2D uSrcImg;
+layout(rgba8, binding = 1) uniform image2D uDstImg;
+
+uniform int uPass; // 0 = premultiply mip0 in-place, 1 = max-alpha 2x2 downsample (mip 1..2), 2 = average 2x2 (mip 3..N)
+uniform int uDstW;
+uniform int uDstH;
+uniform int uSrcW;
+uniform int uSrcH;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= uDstW || gid.y >= uDstH) {
+        return;
+    }
+
+    if (uPass == 0) {
+        vec4 p = imageLoad(uDstImg, gid);
+        p.rgb *= p.a;
+        imageStore(uDstImg, gid, p);
+        return;
+    }
+
+    ivec2 base = gid * 2;
+    ivec2 maxC = ivec2(max(0, uSrcW - 1), max(0, uSrcH - 1));
+    vec4 c00 = imageLoad(uSrcImg, clamp(base + ivec2(0, 0), ivec2(0), maxC));
+    vec4 c10 = imageLoad(uSrcImg, clamp(base + ivec2(1, 0), ivec2(0), maxC));
+    vec4 c01 = imageLoad(uSrcImg, clamp(base + ivec2(0, 1), ivec2(0), maxC));
+    vec4 c11 = imageLoad(uSrcImg, clamp(base + ivec2(1, 1), ivec2(0), maxC));
+
+    vec3 avgRgb = (c00.rgb + c10.rgb + c01.rgb + c11.rgb) * 0.25;
+    float outAlpha = (uPass == 1)
+        ? max(max(c00.a, c10.a), max(c01.a, c11.a))
+        : (c00.a + c10.a + c01.a + c11.a) * 0.25;
+
+    imageStore(uDstImg, gid, vec4(avgRgb, outAlpha));
+}

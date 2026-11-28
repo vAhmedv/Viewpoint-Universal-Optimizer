@@ -1,0 +1,223 @@
+# PZViewpointOptimizer (v4.1.3 Universal)
+
+Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
+
+> **Load Order (Client-Side Only):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`  
+> Works cleanly without bundling any third-party models or textures, and accelerates all installed Viewpoint 3D model packs automatically at runtime.
+
+---
+
+## Table of Contents
+
+- [Architecture Overview](#architecture-overview)
+- [Core Subsystems](#core-subsystems)
+- [In-Game UI Controls (`Delete` -> `Optimizer`)](#in-game-ui-controls-delete---optimizer)
+- [Repository Structure](#repository-structure)
+- [Building from Source](#building-from-source)
+- [Forensic Telemetry Log](#forensic-telemetry-log)
+- [Version History (v4.1.x)](#version-history-v41x)
+- [Türkçe Özet / Kılavuz](#türkçe-özet--kılavuz)
+- [License](#license)
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    PZ["Project Zomboid B42 + Viewpoint"] --> ZB["ZombieBuddy Agent (@Patch)"]
+    ZB --> MEM["Peak-RAM & Pools<br/>AdaptiveSoftHeap + 4-Axis Pools"]
+    ZB --> VRAM["VRAM Revolution<br/>GL 4.3 Premul/Max-Alpha Mips + BC7/BC3 + 28B Shell"]
+    ZB --> CACHE["Universal Cache<br/>Warm UCACHE + 3-Tier Runtime LOD"]
+    ZB --> GPU["GPU & Culling<br/>Compute Frustum/LOD + DRS + Room/Shadow Cull"]
+    ZB --> CPU["CPU & Governor<br/>Zombie Pose Thinning + Do-No-Harm Governor"]
+    ZB --> UI["Native Viewpoint UI<br/>Preset Quick Toggles + Per-Pack Manager"]
+```
+
+---
+
+## Core Subsystems
+
+### 1. Peak-RAM & GC Management (`hw/`, `cache/`, `gpu/`)
+- **3-Phase Adaptive `SoftMaxHeapSize` (`AdaptiveSoftHeap.java`):**
+  - Instead of leaving Shenandoah/GC `SoftMaxHeapSize` wide open at `-Xmx` during startup garbage spikes, dynamically adjusts `SoftMaxHeapSize` via `HotSpotDiagnosticMXBean`:
+    1. **`BOOT`:** Tight memory-tier cap (`2048` / `2560` / `3072` / `4096` / `5120 MiB`).
+    2. **`WORLD_LOAD`:** Temporary `+1024 MiB` headroom for 15 seconds while world geometry/packs load.
+    3. **`STEADY`:** Listens to real `GarbageCollectorMXBean` (`NotificationEmitter`) post-GC heap measurements and computes `clamp(liveBase * 1.45 + headroom, floor, ceil)` with `256 MiB` hysteresis. Never shrinks during active combat or driving stutters (`isRecentStutterActive()`), unless physical RAM falls into emergency territory.
+- **4-Axis Hardware Profiler (`HardwareProfiler.java`, `OptimizerConfig.java`):**
+  - Evaluates **Memory**, **VRAM**, **Resolution/FPS-Normalized GPU**, and **CPU Threads** independently on a `0..4` scale (`POTATO`, `LOW`, `BAL`, `HIGH`, `ULTRA`).
+  - Tunes Viewpoint off-heap pools (`Pool.PACKS`, `Pool.WALLS`, `Pool.SHELL`, `Pool.FLOORS`, `Pool.CORPSES`, `Pool.MODEL_MESHES`, `Pool.CPU`, `Pool.FAR`, `Pool.RELIEF`, `Pool.TEXTURE_PACKS`).
+- **Watchdog Low-Reclaim Stutter Shield & Java-Native Fallback (`BottleneckGovernor.java`, `UniversalHooks.java`):**
+  - Tracks Watchdog uncommit effectiveness; if 2 consecutive Watchdog GCs reclaim `< 128 MiB` committed heap (e.g., fixed `-Xms` or unexpired uncommit delay), backs off Watchdog `System.gc()` for 10 minutes unless a pool shrink, critical `< 512 MiB` physical RAM emergency, or `>= 1.5x` live-delta spike occurs. Off-heap `DrsTargetPool` eviction and staging cache sweeps still run immediately with zero GC pause.
+  - Detects in-world state (`IsoPlayer.hasInstance()` + `IsoWorld.instance.currentCell`) purely from Java so `WORLD_LOAD -> STEADY`, upload micro-budgeting, and the 2s Governor/DRS loop still execute automatically even when joining saves or MP servers whose mod list omitted the Lua entrypoint.
+- **Reusable Native Buffers & Idle FBO Cleanup (`NativeScratchPool.java`, `UniversalStagingCache.java`, `Patch_IsoChunkTextures.java`):**
+  - Eliminates repeated per-second `ATI_meminfo` native allocations via thread-local buffers (`NativeScratchPool.int4()`).
+  - Automatically releases idle vanilla 2D chunk FBOs (`IsoChunkTextures.release()`) after hardware-tiered delays (`5–15s`) in 3D mode.
+
+### 2. Zero-Loss GPU Mipmaps & BC7/BC3 VRAM Compression (`gpu/`, `shaders/`, `patches/`)
+- **Early GL Context Probing (`Patch_RenderThread.java`, `GlBackend.java`):**
+  - Probes OpenGL 4.3+ / 4.5 DSA, `ARB_texture_compression_bptc` (BC7), `EXT_texture_compression_s3tc` (BC3), and vendor capabilities right on `RenderThread.init()`, refusing to lock `initialized = true` if no current GL context exists yet.
+- **Skip CPU Mipmap RAM + GPU Compute Premul & Max-Alpha Mipmaps (`Patch_ImageData.java`, `atlas_mip_premul.comp`, `GpuBcCompressor.java`, `AtlasTextureCompressor.java`):**
+  - Skips duplicate CPU `ImageData.initMipMaps()` buffers on eligible `>= 512x512` (multiple-of-4) world/sprite atlases while safely excluding fonts, masks, LUTs, noise, FBOs, and UI icons (`isExcludedPath`).
+  - Uses `GL42.glTexStorage2D` + OpenGL 4.3 compute shader `atlas_mip_premul.comp`:
+    - Pass 0: in-place alpha premultiplication when `preMultipliedAlphaDone == false` (prevents dark halos).
+    - Pass 1: 2x2 **Max-Alpha** preservation on mip levels 1–2 so thin wire fences, railings, and foliage stay crisp at distance.
+    - Pass 2: 2x2 box average on deeper mip levels `3..N`.
+- **On-GPU BC7 Mode-6 / BC3 Atlas & Floor Compression (`bc_compress.comp`, `FloorCompressionBridge.java`, `Patch_TextureID.java`, `Patch_FloorCompression.java`):**
+  - Compresses 512px+ sprite atlases and Viewpoint baked 3D floor slices directly on the GPU via compute shaders and PBO transfers (zero CPU encoding overhead, zero GPU->CPU readbacks), cutting atlas & floor VRAM by ~3.5x–4x.
+- **28-Byte Quantized `ShellArena` (`ShellQuantizer.java`, `Patch_ShellArena.java`, `Patch_Shaders.java`):**
+  - Compresses distant building shell vertices from `40` bytes to `28` bytes (`int16` normalized position + half-float UVs/fill + int8 normals + bitpacked flags) and patches `far_shell.vert` / `iris/far_shell_vertex.glsl` at runtime (~30% shell VRAM saved).
+
+### 3. Universal Disk Cache, 3-Tier Runtime LOD & Upload Pacing (`cache/`, `gpu/`)
+- **Warm `UCACHE` + PVNV Compatibility (`UniversalCacheManager.java`, `UniversalAssetCompiler.java`, `RuntimeLodBuilder.java`):**
+  - Compiles all loaded Viewpoint 3D packs cleanly in background worker threads with CRC32-verified local disk caching under `%USERPROFILE%\Zomboid\ViewpointOptimizerCache`, building `LOD0 / LOD1 / LOD2` geometry on the fly without modifying source mod files.
+  - Automatically skips custom virtual-path mods (`pvnv://` / `NearVegetation`) so external hooks remain intact.
+- **Frame-Budgeted GPU Upload (`UniversalGpuUploader.java`, `UniversalHooks.java`):**
+  - Enforces target-FPS & recent-stutter-aware nanosecond and byte budgets during in-world streaming so 3D model uploads do not spike `1% Low` frame times.
+
+### 4. GPU Frustum/LOD Compute Culling, DRS & Occlusion (`gpu/`, `shaders/`, `patches/`)
+- **Compute Culling (`pack_cull.comp`, `GpuCullDispatcher.java`, `GpuLodTable.java`):**
+  - GPU frustum/distance culling & 3-tier LOD selection with smooth `lod0Distance` / `lod1Distance` transitions.
+- **Zero-Stutter Dynamic Resolution Scaling (`DrsController.java`, `DrsTargetPool.java`, `Patch_Drs.java`):**
+  - Pre-warms tiered FBOs (`100% -> 85% -> 75% -> 67%`) with shared TAA history; locks scale cleanly when native Vulkan upscalers (DLSS / XeSS / FSR3 / FrameGen) are active to prevent `glFinish()` rebuild hitches.
+- **Window/Door-Safe Room Occlusion & Shadow Clamping (`OptimizerConfig.shouldCull`, `Patch_PackGather.java`, `Patch_PackDraws.java`):**
+  - Skips occluded deep interior 3D props while outside buildings (strictly sparing perimeter rooms and window/door tiles) and trims tiny far props during shadow passes.
+
+### 5. Zombie/Character CPU Optimization & "Do-No-Harm" Governor (`cpu/`, `hw/`)
+- **Distant Zombie Pose Thinning (`CharacterCpuOptimizer.java`, `Patch_CharacterCpu.java`):**
+  - Staggers background zombie `ModelCapture.Pose.LAST` reuse beyond configurable tile distance (`26` tiles default), keeping close zombies, player, vehicles, ragdolls, combat/attack/hit-reaction states, and highlighted targets updating every frame.
+- **Speed & CPU-Adaptive Character Range (`CharacterRate.begin`):**
+  - Leaves walking/combat untouched (`<= 5.5 tiles/s`) and smoothly tightens Viewpoint's `ModelCull.range` (hard floor `55` tiles) while driving fast or CPU-bound.
+- **Do-No-Harm Closed-Loop Governor (`BottleneckGovernor.java`, `FrameTimeTelemetry.java`):**
+  - Independently tunes `GPU`, `RCPU` (draw calls), `MAIN` (`chunks.buildMaxMs`, `chunks.buildBudgetMs`, `chunks.cookingMax`, `far.budgetMs`, `far.cellJobs`), and `VRAM` pressure ladders.
+  - Caps target FPS to display refresh rate (`FrameCaps.refreshRate()`) and game FPS lock; suppresses cuts during isometric view (`View.enabled == false`) and the first `3s` world warm-up; verifies every non-VRAM step after `2–3s` and automatically reverts + parks (`30s` -> `120s`) if neither median nor p90 frame times improved.
+
+### 6. Automatic AMD GPU Compatibility Guard (`gpu/AmdGpuGuard.java`, `Patch_AmdPoseSync.java`)
+- Activates **only** when `GlBackend.isAmdGpu()` detects an `ATI` / `AMD` / `Radeon` GPU (**0% overhead on NVIDIA / Intel**):
+  - Issues `GL_SHADER_STORAGE_BARRIER_BIT` after `BakedPoseGpu.blendFar` to prevent distant skeletal pose flickering.
+  - Rewrites non-constant dynamic sampler array indexing (`uAtlases[expr]` / `uTextures[expr]`) in custom GLSL shaders into balanced `switch(clamp(...))` blocks.
+
+### 7. Preset Quick Controls & Per-Pack 3D Model Manager (`packs/ModelPackController.java`, `Patch_GraphicsPage.java`, `Patch_ModelPacks.java`)
+- **Graphics -> Preset Card Integration:**
+  - Adds **`All 3D Model Packs`** and **`Keep 3D Models on Low Preset`** checkboxes right beside Viewpoint's Preset selector (so 3D models stay usable even on Low/Potato preset), plus a quick **`Open Optimizer -> 3D Model Packs`** shortcut button.
+- **Mod-Grouped Per-Pack Toggles (`Delete -> Optimizer -> 3D Model Packs`):**
+  - `[Enable All]` / `[Disable All]` and collapsible per-mod/per-pack toggles (e.g., keep `3D Fences` enabled while turning `3D Doors` off live).
+  - Properly deduplicates packs, clears `PackModels.RETIRING` on re-enable, defers `ModelPacks.rebind()` safely onto the Main Thread, and persists selections to `%USERPROFILE%\Zomboid\PZViewpointOptimizer_packs.properties`.
+
+---
+
+## In-Game UI Controls (`Delete` -> `Optimizer`)
+
+All optimizer controls live natively inside Project Viewpoint's `Delete`-key ImGui window (persisted in `viewpoint-live.properties`) organized cleanly into **2 main cards + 1 collapsible `Advanced` card**:
+
+1. **`3D Model Packs`** — Master toggle, Low-Preset keep toggle, `[Enable All]` / `[Disable All]`, and mod-grouped per-pack checkboxes.
+2. **`Quick Profile & Governor`** — Hardware Profile (`Auto (4-Axis)` / `Potato..Ultra`), Bottleneck-Aware Auto-Tuner, Target FPS, Verify Steps / Rollback (Do No Harm), Zero-Stutter DRS, and VRAM Pressure Protection.
+3. **`Advanced` (Collapsible Sub-Sections):**
+   - `Character & CPU`
+   - `Memory & Peak RAM`
+   - `VRAM & DRS Tuning`
+   - `Universal Cache & Culling`
+   - `LOD & Distance`
+   - `Compatibility & Extended`
+
+---
+
+## Repository Structure
+
+```text
+Viewpoint-Universal-Optimizer/
+├── LICENSE
+├── README.md
+├── .gitignore
+├── scripts/
+│   └── build.ps1                          # Portable JDK 25 build & Workshop packaging script
+└── src/
+    ├── java/pz/viewpoint/optimizer/
+    │   ├── DdsHelper.java
+    │   ├── FrameTimeTelemetry.java        # Per-pass & 1% low frame-time + bottleneck diagnosis
+    │   ├── MemoryTelemetry.java           # 1s forensic telemetry + [JVM] flag header + Java fallback trigger
+    │   ├── OptimizerConfig.java           # Central config, 4-axis budgets, room occlusion & GC runner
+    │   ├── OptimizerLiveSettings.java     # Native Viewpoint Delete->Optimizer ImGui UI registration
+    │   ├── UniversalHooks.java            # Runtime facade + Java-native world/governor fallback
+    │   ├── cache/                         # Bc3Encoder, Bc7Mode6Encoder, RuntimeLodBuilder, UCACHE
+    │   ├── cpu/                           # CharacterCpuOptimizer (zombie pose thinning & speed cull)
+    │   ├── gpu/                           # GpuBcCompressor, AtlasTextureCompressor, DrsController, ShellQuantizer, AmdGpuGuard, GlBackend, NativeScratchPool...
+    │   ├── hw/                            # HardwareProfiler (4-axis), AdaptiveSoftHeap, BottleneckGovernor
+    │   ├── packs/                         # ModelPackController (mod-grouped live pack manager)
+    │   └── patches/                       # ZombieBuddy @Patch advice hooks (Pack*, DRS, SoftHeap, Profile, ImageData, TextureID...)
+    ├── lua/client/
+    │   └── PZViewpointOptimizer.lua       # Client boot / MainMenu / InGame tick hooks
+    └── resources/
+        ├── shaders/
+        │   ├── atlas_mip_premul.comp      # GL 4.3 premultiply + Max-Alpha mip1-2 + box-avg compute shader
+        │   ├── bc_compress.comp           # GL 4.3 GPU BC7 Mode-6 / BC3 block compressor
+        │   └── pack_cull.comp             # GL 4.3 GPU frustum & 3-tier LOD compute culling shader
+        └── workshop/
+            ├── poster.png                 # 512x512 mod poster
+            ├── preview.png                # 512x512 Workshop cover image
+            └── workshop.txt               # Workshop metadata template
+```
+
+---
+
+## Building from Source
+
+### Prerequisites
+- **Project Zomboid Build 42** (contains `projectzomboid.jar` and bundled Java 25 runtime / `jdk25`)
+- **JDK 25** (`javac.exe` & `jar.exe` — can also point `-JdkBin` to any JDK 25 installation)
+- **ZombieBuddy (`ZombieBuddy.jar`)** and **Project Viewpoint (`Viewpoint.jar`)** (auto-detected from local Steam Workshop folders `3619862853` and `3809306528`, or via `raw_sources/` / explicit parameters)
+
+### Build Command (Windows PowerShell)
+```powershell
+.\scripts\build.ps1
+```
+Optional parameters if your Steam/JDK paths are non-standard:
+```powershell
+.\scripts\build.ps1 `
+  -GameDir "D:\SteamLibrary\steamapps\common\ProjectZomboid" `
+  -ZomboidUserDir "$env:USERPROFILE\Zomboid" `
+  -JdkBin "C:\Path\To\jdk-25\bin"
+```
+This compiles `src/java` with Java 25, bundles `src/resources/shaders/*.comp` into `PZViewpointOptimizer.jar`, outputs the ready-to-enable mod into `%USERPROFILE%\Zomboid\mods\PZViewpointOptimizer\`, and stages the Steam Workshop package under `%USERPROFILE%\Zomboid\Workshop\PZViewpointOptimizer\`.
+
+---
+
+## Forensic Telemetry Log
+
+Every run writes a live 1-second diagnostic log to `%USERPROFILE%\Zomboid\PZViewpointOptimizer_telemetry.log`:
+- `[HW]` — 4-Axis hardware profile (`RAM`, `VRAM`, `GPU@Res/Hz`, `CPU`, active BC7/BC3 format, DSA).
+- `[JVM]` — Active Java garbage collector (`Shenandoah` / `G1`) and active JVM heap/GC launch flags.
+- `[TELEMETRY]` — Working Set (`osWS`), Commit (`commit`), free physical RAM, Java Heap (`used/committed`, `max`, `soft`), direct/ImageData buffers, Governor scales, `vramUsed`, `atlasBC`/`floorBC`/`shellQ` savings, `drs(...)`, `cpuOpt(...)`, `gpuMip`, `amd=Y/N`, and Viewpoint memory pools.
+- `[PERF]` — Average FPS, `1% low`, `frameMs` (`p95`/`p99`/`max`, `h20`/`h50` hitches), bottleneck classifier (`GPU` / `RCPU` / `MAIN` / `BALANCED`), and top GPU/RCPU sub-passes.
+
+---
+
+## Version History (v4.1.x)
+
+- **v4.1.3 (Current):**
+  - Pure Java-native world-load, `SoftHeap` (`WORLD_LOAD -> STEADY`), upload hitch-shield, and 2s `BottleneckGovernor` / `DRS` fallback when joining saves or MP servers whose mod list omitted the Lua entrypoint.
+  - Low-reclaim Watchdog GC stutter shield (`10` min backoff after 2 consecutive `< 128 MiB` committed heap reclaims; single-pass Watchdog `System.gc()`).
+  - Added `[JVM]` collector/flag diagnostic header line to telemetry logs.
+- **v4.1.1:** Preset-page quick 3D controls, mod-grouped per-pack live 3D manager, 2-card + collapsible Advanced UI simplification.
+- **v4.1.0:** 3-phase Adaptive `SoftMaxHeapSize`, GL 4.3 Premul + Max-Alpha mipmap compute shader, Distant Zombie Pose Thinning & Speed-Adaptive Character Range, CPU Streaming Governor, Do-No-Harm Rollback/Parking, Auto AMD GPU Guard, early `RenderThread.init()` GL probe.
+
+---
+
+## Türkçe Özet / Kılavuz
+
+**PZViewpointOptimizer (v4.1.3 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
+
+- **Kurulum Sırası (Yalnızca Client):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`
+- **Öne Çıkan Özellikler:**
+  - **Akıllı RAM Kontrolü (`SoftMaxHeapSize` + `Watchdog`):** Açılışta ve dünya yüklenirken Java heap zirvesini (`BOOT -> WORLD_LOAD -> STEADY`) donanımınıza göre otomatik sınırlar; dövüş/sürüş takılmalarında belleği daraltmaz; heap'i küçültemeyen sistemlerde gereksiz Watchdog Full GC stutter'ını önler.
+  - **Kayıpsız GPU Mipmap + BC7/BC3 Sıkıştırma:** Büyük sprite atlasları ve baked zemin katmanları CPU'da ekstra mipmap belleği harcamadan doğrudan ekran kartında (`OpenGL 4.3 Compute`) **Max-Alpha korumalı** (tel çit/yaprak erimesiz) BC7/BC3 formatına sıkıştırılır (~3.5–4x VRAM tasarrufu).
+  - **Save / MP Lua Bağımsız Java Desteği:** Girdiğiniz mevcut kayıt veya MP sunucu mod listesinde unutulsa bile Java katmanı Governor, DRS ve SoftHeap fazlarını otomatik çalıştırır.
+  - **Low Presette 3D Koruma & Tekil Paket Yöneticisi:** Viewpoint'in **Graphics -> Preset** ekranında hızlı aç/kapa kutucukları; **`Delete -> Optimizer -> 3D Model Packs`** menüsünde modlara göre gruplanmış tekil paket anahtarları (ör. *3D Fences açık, 3D Doors kapalı*).
+  - **Do-No-Harm Governor & DRS:** GPU, RCPU, MAIN (`ChunkBuilds`/`FarWorld`) ve VRAM eksenlerini ayrı ayrı yönetir; işe yaramayan optimizasyon adımını `2–3s` sonra otomatik geri alıp park eder.
+  - **Otomatik AMD GPU Koruması:** Sadece AMD/Radeon kartlarda pose senkron bariyeri ve dinamik sampler düzeltmesi uygular (NVIDIA/Intel'de sıfır ek yük).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
