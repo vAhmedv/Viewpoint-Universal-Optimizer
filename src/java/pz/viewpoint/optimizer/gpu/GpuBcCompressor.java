@@ -17,6 +17,7 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL42C;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL43C;
+import org.lwjgl.system.MemoryUtil;
 import pz.viewpoint.optimizer.OptimizerConfig;
 
 /**
@@ -228,6 +229,17 @@ public final class GpuBcCompressor {
      * Returns total compressed bytes uploaded, or -1L on failure.
      */
     public static long compress2DTo2D(int srcRgbaTex, int dstTex2D, int baseW, int baseH, int mipLevels, int glFmt, int mode) {
+        return compress2DTo2D(srcRgbaTex, dstTex2D, baseW, baseH, mipLevels, glFmt, mode, null);
+    }
+
+    /**
+     * Compresses mip levels 0..mipLevels-1 of srcRgbaTex on the GPU and uploads them directly
+     * via PBO into dstTex2D. When captureMipsOut is non-null (cold disk cache miss), reads back
+     * compressed mip blocks from the already-bound PBO for asynchronous disk caching.
+     */
+    public static long compress2DTo2D(
+        int srcRgbaTex, int dstTex2D, int baseW, int baseH, int mipLevels, int glFmt, int mode, byte[][] captureMipsOut
+    ) {
         if (!ensureProgram() || srcRgbaTex == 0 || dstTex2D == 0 || baseW <= 0 || baseH <= 0) {
             return -1L;
         }
@@ -245,7 +257,11 @@ public final class GpuBcCompressor {
         int prevTex2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 
         long totalBytes = 0L;
+        ByteBuffer readbackDirect = null;
         try {
+            if (captureMipsOut != null) {
+                readbackDirect = MemoryUtil.memAlloc((int) Math.min(Integer.MAX_VALUE, maxMipBytes));
+            }
             GL20.glUseProgram(programId);
             GL20.glUniform1i(uSrcTexLoc, 0);
             GL20.glUniform1i(uModeLoc, mode);
@@ -275,6 +291,15 @@ public final class GpuBcCompressor {
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, dstTex2D);
                 GL13.glCompressedTexImage2D(GL11.GL_TEXTURE_2D, m, glFmt, mw, mh, 0, byteLen, 0L);
 
+                if (captureMipsOut != null && readbackDirect != null && m < captureMipsOut.length) {
+                    readbackDirect.clear().limit(byteLen);
+                    GL15.glGetBufferSubData(GL21.GL_PIXEL_UNPACK_BUFFER, 0L, readbackDirect);
+                    byte[] arr = new byte[byteLen];
+                    readbackDirect.position(0).limit(byteLen);
+                    readbackDirect.get(arr);
+                    captureMipsOut[m] = arr;
+                }
+
                 totalBytes += byteLen;
             }
             return totalBytes;
@@ -282,6 +307,9 @@ public final class GpuBcCompressor {
             System.err.println("[PZViewpointOptimizer][BC] compress2DTo2D failed: " + t);
             return -1L;
         } finally {
+            if (readbackDirect != null) {
+                MemoryUtil.memFree(readbackDirect);
+            }
             GL30C.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
             GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, prevPbo);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex2D);

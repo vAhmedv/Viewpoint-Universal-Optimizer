@@ -653,7 +653,8 @@ public final class UniversalCacheManager {
                 }
                 ART_KEY_META.clear();
                 approxDiskBytes.set(0L);
-                System.out.println("[PZViewpointOptimizer][Cache] Cleared local UCACHE v1 directory.");
+                pz.viewpoint.optimizer.gpu.AtlasDiskCache.clearDiskCacheBlocking();
+                System.out.println("[PZViewpointOptimizer][Cache] Cleared local UCACHE v1 + atlas_bc directories.");
             } catch (Throwable err) {
                 System.err.println("[PZViewpointOptimizer][Cache] Error clearing cache: " + err.getMessage());
             }

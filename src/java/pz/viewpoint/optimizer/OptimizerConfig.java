@@ -37,9 +37,12 @@ public final class OptimizerConfig {
     public static volatile boolean shadowCullingEnabled = true;
     public static volatile boolean subPixelCullingEnabled = true;
     public static volatile boolean outlineOptEnabled = true;
+    public static volatile boolean farOutlineCullingEnabled = true;
+    public static volatile boolean mainFramePacingEnabled = true;
 
     // v4.0 VRAM Revolution & Zero-Stutter DRS
     public static volatile boolean atlasCompressionEnabled = true;
+    public static volatile boolean atlasDiskCacheEnabled = true;
     public static volatile boolean floorCompressionEnabled = true;
     public static volatile boolean shellQuantizationEnabled = true;
     public static volatile boolean drsEnabled = true;
@@ -244,7 +247,15 @@ public final class OptimizerConfig {
             case 1 -> 512;
             case 2 -> 1024;
             case 3 -> 2016;
-            default -> HardwareProfiler.MAX_TEX_DIM[activeSnapshot.vramTier];
+            default -> {
+                int vramCap = HardwareProfiler.MAX_TEX_DIM[activeSnapshot.vramTier];
+                // Smart 16 GB RAM protection: cap >1024px 3D textures on <=16 GB RAM (TIER_BALANCED)
+                // to save 75% texture/staging commit regardless of GPU VRAM size.
+                int memCap = (activeSnapshot.memTier <= HardwareProfiler.TIER_POTATO) ? 512
+                    : (activeSnapshot.memTier <= HardwareProfiler.TIER_BALANCED) ? 1024
+                    : 2016;
+                yield Math.min(vramCap, memCap);
+            }
         };
     }
 
@@ -253,7 +264,42 @@ public final class OptimizerConfig {
     }
 
     public static long getWallPoolCapBytes() {
-        return (long) HardwareProfiler.WALLS_POOL_MIB[activeSnapshot.vramTier] << 20;
+        int baseMiB = HardwareProfiler.WALLS_POOL_MIB[activeSnapshot.vramTier];
+        // Scale Wall pool to 224-256M when system RAM >= 32GB (HIGH/ULTRA) & VRAM >= 8GB
+        if (activeSnapshot.memTier >= HardwareProfiler.TIER_HIGH
+            && activeSnapshot.vramTier >= HardwareProfiler.TIER_BALANCED) {
+            int ramBoostMiB = (activeSnapshot.memTier >= HardwareProfiler.TIER_ULTRA
+                || activeSnapshot.vramTier >= HardwareProfiler.TIER_ULTRA) ? 256 : 224;
+            baseMiB = Math.max(baseMiB, ramBoostMiB);
+        }
+        return (long) baseMiB << 20;
+    }
+
+    /**
+     * Dynamically raises Pool.WALLS by +32 MiB up to hardware-safe 256 MiB ceiling if runtime
+     * wall-face allocation pressure exceeds 85% and VRAM is healthy.
+     */
+    public static void maybeGrowWallPoolDynamically() {
+        try {
+            if (Pool.WALLS == null || BottleneckGovernor.isVramEmergency()) {
+                return;
+            }
+            long cap = Pool.WALLS.cap();
+            long used = Pool.WALLS.used();
+            if (cap <= 0L || used * 100L < cap * 85L) {
+                return;
+            }
+            long maxTargetMiB = (activeSnapshot.memTier >= HardwareProfiler.TIER_ULTRA
+                || activeSnapshot.vramTier >= HardwareProfiler.TIER_ULTRA) ? 256L
+                : (activeSnapshot.memTier >= HardwareProfiler.TIER_HIGH
+                    || activeSnapshot.vramTier >= HardwareProfiler.TIER_HIGH) ? 224L
+                : 192L;
+            long maxTargetBytes = maxTargetMiB << 20;
+            if (cap < maxTargetBytes) {
+                long nextCap = Math.min(maxTargetBytes, cap + (32L << 20));
+                applyPoolFloor(Pool.WALLS, nextCap, false);
+            }
+        } catch (Throwable ignored) {}
     }
 
     /**

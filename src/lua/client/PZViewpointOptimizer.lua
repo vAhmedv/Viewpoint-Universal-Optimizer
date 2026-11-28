@@ -1,4 +1,4 @@
--- PZViewpointOptimizer v4.1.4 Universal Client Logic
+-- PZViewpointOptimizer v4.2.0 Universal Client Logic
 -- Zero bundled model assets; transparently accelerates ALL Viewpoint 3D model packs.
 -- All user settings live natively inside Viewpoint's Delete-key ImGui window (tab: Optimizer).
 
@@ -55,4 +55,4 @@ Events.OnGameStart.Add(function()
     Events.OnTick.Add(onInGameTick)
 end)
 
-print("[PZViewpointOptimizer] v4.1.4 Universal initialized (settings in Viewpoint Delete menu -> Optimizer tab).")
+print("[PZViewpointOptimizer] v4.2.0 Universal initialized (settings in Viewpoint Delete menu -> Optimizer tab).")

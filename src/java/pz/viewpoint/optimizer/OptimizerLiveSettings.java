@@ -35,9 +35,9 @@ public final class OptimizerLiveSettings {
     };
 
     private static final String[] TEX_CAP_OPTIONS = {
-        "Auto (by VRAM)",
+        "Auto (by RAM & VRAM)",
         "512 px (Low VRAM)",
-        "1024 px (Balanced)",
+        "1024 px (Balanced / 16GB)",
         "2048 px (Full Detail)"
     };
 
@@ -59,6 +59,7 @@ public final class OptimizerLiveSettings {
     private static LiveSettings.Toggle sShadowCulling;
     private static LiveSettings.Toggle sSubPixelCulling;
     private static LiveSettings.Toggle sOutlineOpt;
+    private static LiveSettings.Toggle sFarOutlineCulling;
 
     // Optimizer/Hardware & Governor
     private static LiveSettings.Choice sProfileMode;
@@ -95,12 +96,14 @@ public final class OptimizerLiveSettings {
     private static LiveSettings.Number sCharPoseDist;
     private static LiveSettings.Toggle sSpeedCharCull;
     private static LiveSettings.Toggle sCpuStreamGov;
+    private static LiveSettings.Toggle sMainFramePacing;
 
     // Optimizer/Advanced > Compatibility & Extended
     private static LiveSettings.Toggle sAmdGuard;
 
     // Optimizer/VRAM Revolution
     private static LiveSettings.Toggle sAtlasCompression;
+    private static LiveSettings.Toggle sAtlasDiskCache;
     private static LiveSettings.Toggle sFloorCompression;
     private static LiveSettings.Toggle sShellQuantization;
 
@@ -166,6 +169,9 @@ public final class OptimizerLiveSettings {
             sCpuStreamGov = LiveSettings.toggle("vpo.cpuStreamGov", "CPU Streaming Governor (Chunks/Far)", "Optimizer/Advanced > Character & CPU", true);
             sCpuStreamGov.describe("Temporarily scales ChunkBuilds & FarWorld main-thread budgets on MAIN spikes and restores your settings cleanly.");
 
+            sMainFramePacing = LiveSettings.toggle("vpo.mainFramePacing", "MAIN Thread Spike Pacer (1% Low)", "Optimizer/Advanced > Character & CPU", true);
+            sMainFramePacing.describe("Time-slices ChunkBuilds, cooked worker installs, and FarWorld maintenance per frame so background streaming bursts never cause 100ms+ spikes.");
+
             // 3. Optimizer/Advanced > Memory & Peak RAM
             sAdaptiveSoftHeap = LiveSettings.toggle("vpo.adaptiveSoftHeap", "Adaptive Peak-RAM Cap (SoftHeap)", "Optimizer/Advanced > Memory & Peak RAM", true);
             sAdaptiveSoftHeap.describe("Dynamically caps ShenandoahGC SoftMaxHeapSize during boot & gameplay using live post-GC heap measurements.");
@@ -190,6 +196,9 @@ public final class OptimizerLiveSettings {
             int defDrsIdx = (defDrsMin >= 85) ? 0 : (defDrsMin <= 67 ? 2 : 1);
             sAtlasCompression = LiveSettings.toggle("vpo.atlasCompression", "2D Atlas GPU Compression (BC7/BC3)", "Optimizer/Advanced > VRAM & DRS Tuning", true);
             sAtlasCompression.describe("GPU-compresses read-only >=512px 2D sprite/tileset atlases to BC7/BC3 at upload (~3-4x less VRAM, better L2 cache hit rate).");
+
+            sAtlasDiskCache = LiveSettings.toggle("vpo.atlasDiskCache", "2D Atlas BC7/BC3 Disk Cache", "Optimizer/Advanced > VRAM & DRS Tuning", true);
+            sAtlasDiskCache.describe("Caches compressed BC7/BC3 2D atlases asynchronously to Zomboid/ViewpointOptimizerCache/atlas_bc so warm launches upload straight to VRAM.");
 
             sFloorCompression = LiveSettings.toggle("vpo.floorCompression", "Floor Page GPU Compression (BC7/BC3)", "Optimizer/Advanced > VRAM & DRS Tuning", true);
             sFloorCompression.describe("Compresses baked 3D floor slice array pages in GLSL Compute after bake (~4x less floor VRAM, restart/re-bake to change).");
@@ -222,11 +231,14 @@ public final class OptimizerLiveSettings {
             sOutlineOpt = LiveSettings.toggle("vpo.outlineOpt", "Outline Pass Optimization", "Optimizer/Advanced > Universal Cache & Culling", true);
             sOutlineOpt.describe("Skips off-frustum outline FBO draws and uses half-res mask FBO on low GPUs.");
 
+            sFarOutlineCulling = LiveSettings.toggle("vpo.farOutlineCulling", "Far & Micro-Prop Outline Culling", "Optimizer/Advanced > Universal Cache & Culling", true);
+            sFarOutlineCulling.describe("Prunes silhouette outline blur passes on distant/tiny non-targeted props while keeping close, player, and aimed outlines crisp.");
+
             sTexCompression = LiveSettings.choice("vpo.texCompression", "Texture Compression", "Optimizer/Advanced > Universal Cache & Culling", COMPRESS_OPTIONS, 0);
             sTexCompression.describe("Auto uses BC7 Mode-6 (4x less VRAM, sharp voxel art) with BC3 fallback; Fast BC3 is quicker on cold builds.");
 
             sTexSizeCap = LiveSettings.choice("vpo.texSizeCap", "Max Texture Size Cap", "Optimizer/Advanced > Universal Cache & Culling", TEX_CAP_OPTIONS, 0);
-            sTexSizeCap.describe("Caps oversized 3D pack textures on low-VRAM GPUs while preserving normalized UV coordinates.");
+            sTexSizeCap.describe("Caps >1024px 3D textures automatically on <=16GB RAM or low-VRAM GPUs while preserving normalized UV coordinates.");
 
             sRuntimeLod = LiveSettings.toggle("vpo.runtimeLod", "Runtime 3-Tier LOD Generation", "Optimizer/Advanced > Universal Cache & Culling", true);
             sRuntimeLod.describe("Generates LOD1 and alpha-aware LOD2 meshes cleanly on background workers.");
@@ -273,7 +285,7 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.keepModelsOnLowPreset = lastKeepModelsLowPreset;
             syncFromUi();
 
-            System.out.println("[PZViewpointOptimizer] Registered v4.1 Universal settings in Viewpoint Delete window (tab: Optimizer)");
+            System.out.println("[PZViewpointOptimizer] Registered v4.2.0 Universal settings in Viewpoint Delete window (tab: Optimizer)");
         } catch (Throwable t) {
             System.err.println("[PZViewpointOptimizer] Failed registering Viewpoint LiveSettings: " + t);
         }
@@ -344,6 +356,9 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.shadowCullingEnabled = sShadowCulling.get();
             OptimizerConfig.subPixelCullingEnabled = sSubPixelCulling.get();
             OptimizerConfig.outlineOptEnabled = sOutlineOpt.get();
+            if (sFarOutlineCulling != null) {
+                OptimizerConfig.farOutlineCullingEnabled = sFarOutlineCulling.get();
+            }
 
             boolean prevGov = OptimizerConfig.dynamicFpsGovernorEnabled;
             boolean newGov = sFpsGovernor.get();
@@ -387,6 +402,9 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.detailedTelemetryEnabled = sDetailedTelemetry.get();
 
             OptimizerConfig.atlasCompressionEnabled = sAtlasCompression.get();
+            if (sAtlasDiskCache != null) {
+                OptimizerConfig.atlasDiskCacheEnabled = sAtlasDiskCache.get();
+            }
             OptimizerConfig.floorCompressionEnabled = sFloorCompression.get();
             OptimizerConfig.shellQuantizationEnabled = sShellQuantization.get();
 
@@ -403,6 +421,9 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.characterPoseThinningEnabled = sCharPoseThin.get();
             OptimizerConfig.characterPoseMinDist = Math.max(16.0f, Math.min(48.0f, sCharPoseDist.get()));
             OptimizerConfig.speedCharCullEnabled = sSpeedCharCull.get();
+            if (sMainFramePacing != null) {
+                OptimizerConfig.mainFramePacingEnabled = sMainFramePacing.get();
+            }
             boolean prevCpuStream = OptimizerConfig.cpuStreamingGovernorEnabled;
             boolean newCpuStream = sCpuStreamGov.get();
             OptimizerConfig.cpuStreamingGovernorEnabled = newCpuStream;

@@ -43,9 +43,9 @@ public final class HardwareProfiler {
     public static final int[] RELIEF_POOL_MIB        = { 64,   96,   128,  192,  192  };
     public static final int[] TEXPACK_POOL_MIB       = { 96,   128,  192,  256,  256  };
 
-    // Axis 2: vramTier (0..4) tables
+    // Axis 2: vramTier (0..4) tables (v4.2: raised HIGH/ULTRA WALLS pool to 224-256M)
     public static final int[] PACKS_POOL_MIB      = { 192,  320,  512,  768,  1024 };
-    public static final int[] WALLS_POOL_MIB      = { 64,   96,   128,  160,  192  };
+    public static final int[] WALLS_POOL_MIB      = { 64,   112,  160,  224,  256  };
     public static final int[] MAX_TEX_DIM         = { 512,  1024, 2016, 2016, 2016 };
     public static final int[] ISO_FBO_DELAY_SEC   = { 5,    8,    10,   12,   15   };
     public static final int[] VRAM_FREE_FLOOR_MIB = { 450,  650,  850,  1100, 1500 };

@@ -252,35 +252,43 @@ public final class AtlasTextureCompressor {
                 }
             }
 
-            int srcScratchTex = GpuBcCompressor.uploadToScratchTex2D(
-                wHw, hHw, mipCount, m0Buf, extraMips, hasMips && extraMips == null, premulMip0
-            );
-            if (srcScratchTex == 0) {
-                return false;
-            }
+            int glFmt = GpuBcCompressor.activeGlFormat();
+            int mode = GpuBcCompressor.activeMode();
+            long fp = AtlasDiskCache.computeFingerprint(glFmt, wHw, hHw, mipCount, premulMip0, path, m0Buf);
 
             prevActive = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             prevTex2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
 
-            createdTex = GL11.glGenTextures();
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, createdTex);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, magFilter);
-            int wrap = ((flags & 32) != 0) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, Math.max(0, mipCount - 1));
-
-            int glFmt = GpuBcCompressor.activeGlFormat();
-            int mode = GpuBcCompressor.activeMode();
-            long compBytes = GpuBcCompressor.compress2DTo2D(
-                srcScratchTex, createdTex, wHw, hHw, mipCount, glFmt, mode
+            long compBytes = -1L;
+            long[] diskHit = AtlasDiskCache.tryLoadAndUpload(
+                fp, glFmt, wHw, hHw, mipCount, minFilter, magFilter, flags
             );
-            if (compBytes <= 0L) {
-                GL11.glDeleteTextures(createdTex);
-                return false;
+            if (diskHit != null) {
+                createdTex = (int) diskHit[0];
+                compBytes = diskHit[1];
+            } else {
+                int srcScratchTex = GpuBcCompressor.uploadToScratchTex2D(
+                    wHw, hHw, mipCount, m0Buf, extraMips, hasMips && extraMips == null, premulMip0
+                );
+                if (srcScratchTex == 0) {
+                    return false;
+                }
+
+                createdTex = GL11.glGenTextures();
+                configureGlTextureParams(createdTex, minFilter, magFilter, flags, mipCount);
+
+                byte[][] captureMips = AtlasDiskCache.isSaveWanted() ? new byte[mipCount][] : null;
+                compBytes = GpuBcCompressor.compress2DTo2D(
+                    srcScratchTex, createdTex, wHw, hHw, mipCount, glFmt, mode, captureMips
+                );
+                if (compBytes <= 0L) {
+                    GL11.glDeleteTextures(createdTex);
+                    return false;
+                }
+                if (captureMips != null) {
+                    AtlasDiskCache.enqueueSave(fp, glFmt, wHw, hHw, captureMips);
+                }
             }
 
             fId.setInt(texIdObj, createdTex);
@@ -331,6 +339,17 @@ public final class AtlasTextureCompressor {
                 try { GL13.glActiveTexture(prevActive); } catch (Throwable ignored) {}
             }
         }
+    }
+
+    static void configureGlTextureParams(int texId, int minFilter, int magFilter, int flags, int mipCount) {
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, magFilter);
+        int wrap = ((flags & 32) != 0) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL, 0);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, Math.max(0, mipCount - 1));
     }
 
     /**

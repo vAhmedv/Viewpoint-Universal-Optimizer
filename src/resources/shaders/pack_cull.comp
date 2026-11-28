@@ -170,13 +170,17 @@ void main() {
             }
         }
 
-        // Sub-pixel micro-prop culling beyond LOD1 range (never culls thin architecture, emissives, or outlines)
-        if (uIsOutlinePass == 0 && !isThinArch && !hasEmissive
-            && uSubPixelCullRatio > 0.0 && minDist > effLod1Dist && maxExtent < 0.85) {
-            if (maxExtent < minDist * uSubPixelCullRatio) {
-                cmdsData[cmdBase + 1u] = 0u;
-                return;
-            }
+        // Sub-pixel micro-prop culling beyond LOD1 range (never culls thin architecture or emissives)
+        bool cullSubPixel = (uIsOutlinePass == 0 && !isThinArch && !hasEmissive
+            && uSubPixelCullRatio > 0.0 && minDist > effLod1Dist && maxExtent < 0.85
+            && maxExtent < minDist * uSubPixelCullRatio);
+        // Far & micro-prop outline pruning: keeps close interactive/cursor outlines completely untouched
+        bool cullFarOutline = (uIsOutlinePass != 0 && !isThinArch
+            && minDist > max(effLod1Dist * 0.75, 18.0) && maxExtent < 0.70
+            && maxExtent < minDist * max(uSubPixelCullRatio, 0.010));
+        if (cullSubPixel || cullFarOutline) {
+            cmdsData[cmdBase + 1u] = 0u;
+            return;
         }
 
         uvec3 sel = (minDist <= effLod0Dist) ? e.lod0.xyz

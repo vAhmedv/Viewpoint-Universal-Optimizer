@@ -304,17 +304,20 @@ public final class MemoryTelemetry {
             BottleneckGovernor.telemetrySummary()
         );
         String line2 = String.format(
-            "[PZViewpointOptimizer][TELEMETRY][%s][%s] %s | %s | tex=%d(%dM) | arena=%dM(%dp) art=%dM(%dp) | %s | %s | vramRev(%s,%s) | %s | cpuOpt(poseSkip=%d,cullR=%.0f,streamM=%d) | memOpt(soft=%dM,gpuMip=%d,amd=%s) | pools:[%s]",
+            "[PZViewpointOptimizer][TELEMETRY][%s][%s] %s | %s | tex=%d(%dM) | arena=%dM(%dp) art=%dM(%dp) | %s | %s | %s | vramRev(%s,%s,%s) | %s | cpuOpt(poseSkip=%d,cullR=%.0f,streamM=%d,%s) | memOpt(soft=%dM,gpuMip=%d,amd=%s) | pools:[%s]",
             timeStr, safeTag, vramPart, isoPart, texCount, texMemMiB,
             arenaMiB, arenaPages, artMiB, artPages,
             UniversalGpuUploader.telemetrySummary(),
             UniversalCacheManager.telemetrySummary(),
+            pz.viewpoint.optimizer.gpu.AtlasDiskCache.telemetrySummary(),
             GpuBcCompressor.telemetrySummary(),
             ShellQuantizer.telemetrySummary(),
+            pz.viewpoint.optimizer.gpu.OutlineOptimizer.telemetrySummary(),
             DrsController.telemetrySummary(),
             CharacterCpuOptimizer.getPosesThinned(),
             CharacterCpuOptimizer.getAppliedCullRange(),
             BottleneckGovernor.getMainThrottleLevel(),
+            pz.viewpoint.optimizer.hw.MainFramePacer.telemetrySummary(),
             AdaptiveSoftHeap.getAppliedSoftHeapMiB(),
             GpuBcCompressor.getGpuMipsGenerated(),
             GlBackend.isAmdGpu() ? "Y" : "N",
@@ -420,13 +423,16 @@ public final class MemoryTelemetry {
         int mods = Math.max(0, lastModCount);
         return String.format(
             Locale.ROOT,
-            "[PZViewpointOptimizer][SESSION][%s] mods=%d vpPacks=%d/%d(models=%d/%d) | %s | memPeaks(ws=%dM,cm=%dM,freeMin=%dM,heap=%d/%dM) | gfxPeaks(vram=%dM,bootTex=%d/%dM,texMax=%d/%dM) | vramSaved(%s,%s,gpuMip=%d)",
+            "[PZViewpointOptimizer][SESSION][%s] mods=%d vpPacks=%d/%d(models=%d/%d) | %s | memPeaks(ws=%dM,cm=%dM,freeMin=%dM,heap=%d/%dM) | gfxPeaks(vram=%dM,bootTex=%d/%dM,texMax=%d/%dM) | vramSaved(%s,%s,%s,%s,%s,gpuMip=%d)",
             timeStr,
             mods, packStats[1], packStats[0], packStats[3], packStats[2],
             FrameTimeTelemetry.formatSessionPerfSummary(),
             sessMaxWsMiB, sessMaxCmMiB, freeMin, sessMaxHeapUsedMiB, sessMaxHeapCommitMiB,
             sessMaxVramMiB, bootTexCount, bootTexMiB, sessMaxTexCount, sessMaxTexMiB,
             GpuBcCompressor.telemetrySummary(), ShellQuantizer.telemetrySummary(),
+            pz.viewpoint.optimizer.gpu.AtlasDiskCache.telemetrySummary(),
+            pz.viewpoint.optimizer.gpu.OutlineOptimizer.telemetrySummary(),
+            pz.viewpoint.optimizer.hw.MainFramePacer.telemetrySummary(),
             GpuBcCompressor.getGpuMipsGenerated()
         );
     }
@@ -501,7 +507,7 @@ public final class MemoryTelemetry {
         ensureAsyncWriterStarted();
         StringBuilder sb = new StringBuilder(1024);
         if (LOG_HEADER_QUEUED.compareAndSet(false, true)) {
-            sb.append("=== PZViewpointOptimizer v4.1.4 Universal Forensic Telemetry (")
+            sb.append("=== PZViewpointOptimizer v4.2.0 Universal Forensic Telemetry (")
               .append(LocalTime.now().format(TIME_FMT))
               .append(") ===\n")
               .append("[HW] ").append(OptimizerConfig.activeSnapshot.summary())

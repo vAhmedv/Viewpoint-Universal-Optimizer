@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.1.4 Universal)
+# PZViewpointOptimizer (v4.2.0 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -15,7 +15,7 @@ Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)
 - [Repository Structure](#repository-structure)
 - [Building from Source](#building-from-source)
 - [Forensic Telemetry Log](#forensic-telemetry-log)
-- [Version History (v4.1.x)](#version-history-v41x)
+- [Version History (v4.x)](#version-history-v4x)
 - [Türkçe Özet / Kılavuz](#türkçe-özet--kılavuz)
 - [License](#license)
 
@@ -194,9 +194,14 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ---
 
-## Version History (v4.1.x)
+## Version History (v4.x)
 
-- **v4.1.4 (Current):**
+- **v4.2.0 (Current):**
+  - **2D Atlas BC7/BC3 Disk Cache (`AtlasDiskCache`):** Asynchronously caches GPU-compressed 2D atlas mip chains (`ABCC` v1 with 64-sample content fingerprinting + CRC32 + quota pruning) under `%USERPROFILE%\Zomboid\ViewpointOptimizerCache\atlas_bc\`, allowing warm launches to upload pre-compressed textures straight to `GL_TEXTURE_2D`.
+  - **Far & Micro-Prop Outline Culling (`OutlineOptimizer` + `pack_cull.comp`):** Suppresses silhouette FBO clears/draws/Gaussian blurs for distant small/non-targeted props while strictly preserving close (<14 tiles), player (`SELF`), and aimed/hovered (`TARGET`) outlines.
+  - **MAIN Thread Intra-Frame Spike Pacer (`MainFramePacer`):** Time-slices `ChunkBuilds.buildBudget`, worker-cooked `ChunkBuilds.installCooked` bursts, and `FarWorld.update` within dynamic per-frame budgets to flatten `1% low` FPS hitches without dropping chunks.
+  - **16 GB RAM Smart `TexSizeCap` & Dynamic `Pool.WALLS` (`224–256M`):** `Auto (by RAM & VRAM)` automatically caps >1024px 3D textures on `<= 16 GB RAM` systems to cut RAM/commit pressure by 75%, while High/Ultra systems scale `Pool.WALLS` up to `224–256 MiB` dynamically when wall allocations exceed 85%.
+- **v4.1.4:**
   - Fixed `KeptShell` + `ShellCache` 28-byte quantized shell disk cache compatibility (`cells`, `bytes`, `read`, plus distinct 28B `ShellCache.key` fingerprint), eliminating the `ArrayIndexOutOfBoundsException: length 512` error so far-world shell blocks persist cleanly to disk across loads.
   - Added non-negative floor & VRAM limit protection for `Pool.PACKS` / `Pool.WALLS` (`applyPoolFloor`) so preset switches never produce negative `Pool.PACKS.cap()`.
   - Added non-blocking async buffered disk telemetry (`PZViewpointOptimizer-LogWriter`), delta-only `[MODS]`/`[MODS-LIST]` tracking, and zero-overhead `[SESSION]` rollups (`FPS avg/min/max`, `1% low`, `h20/h50`, bottleneck seconds, and RAM/Heap/VRAM/Texture peaks) in `PZViewpointOptimizer_telemetry.log`.
@@ -211,7 +216,7 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Türkçe Özet / Kılavuz
 
-**PZViewpointOptimizer (v4.1.4 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
+**PZViewpointOptimizer (v4.2.0 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
 
 - **Kurulum Sırası (Yalnızca Client):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`
 - **Öne Çıkan Özellikler:**
