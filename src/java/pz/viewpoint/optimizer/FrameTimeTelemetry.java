@@ -76,6 +76,28 @@ public final class FrameTimeTelemetry {
     private static volatile String latestBound = "BALANCED";
     private static volatile long lastStutterObservedNanos = 0L;
 
+    // Session-wide aggregates (updated strictly inside 1s drainAndFormatLines -> 0 ns per-frame cost)
+    private static final Object SESSION_LOCK = new Object();
+    private static int sessSamples = 0;
+    private static double sessFpsSum = 0.0;
+    private static double sessFpsMin = Double.MAX_VALUE;
+    private static double sessFpsMax = 0.0;
+    private static double sessLow1Sum = 0.0;
+    private static double sessLow1Min = Double.MAX_VALUE;
+    private static double sessMainMsSum = 0.0;
+    private static double sessMainMaxMs = 0.0;
+    private static double sessRcpuMsSum = 0.0;
+    private static double sessGpuMsSum = 0.0;
+    private static double sessFrameMaxMs = 0.0;
+    private static int sessHitch20Total = 0;
+    private static int sessHitch50Total = 0;
+    private static long sessMaxDraws = 0L;
+    private static long sessMaxMeshDraws = 0L;
+    private static int sessBoundMain = 0;
+    private static int sessBoundRcpu = 0;
+    private static int sessBoundGpu = 0;
+    private static int sessBoundBalanced = 0;
+
     public static final class GovWindow {
         public final double avgFps;
         public final double p99Ms;
@@ -423,6 +445,32 @@ public final class FrameTimeTelemetry {
         double upAvgMs = (upFrames > 0) ? (upSum / upFrames) : 0.0;
         double cullAvgFrameMs = (rCount > 0) ? (cullSum / rCount) : ((cullN > 0) ? (cullSum / cullN) : 0.0);
 
+        if ("1s".equals(tag) && rCount > 0) {
+            synchronized (SESSION_LOCK) {
+                sessSamples++;
+                sessFpsSum += avgFps;
+                if (avgFps > 0.0 && avgFps < sessFpsMin) sessFpsMin = avgFps;
+                if (avgFps > sessFpsMax) sessFpsMax = avgFps;
+                sessLow1Sum += low1Fps;
+                if (low1Fps > 0.0 && low1Fps < sessLow1Min) sessLow1Min = low1Fps;
+                sessMainMsSum += mainAvgMs;
+                if (mMax > sessMainMaxMs) sessMainMaxMs = mMax;
+                sessRcpuMsSum += rcpuTotMs;
+                sessGpuMsSum += gpuTotMs;
+                if (rMax > sessFrameMaxMs) sessFrameMaxMs = rMax;
+                sessHitch20Total += rH20;
+                sessHitch50Total += rH50;
+                if (avgDraws > sessMaxDraws) sessMaxDraws = avgDraws;
+                if (avgMeshDraws > sessMaxMeshDraws) sessMaxMeshDraws = avgMeshDraws;
+                switch (bound) {
+                    case "MAIN" -> sessBoundMain++;
+                    case "RCPU" -> sessBoundRcpu++;
+                    case "GPU" -> sessBoundGpu++;
+                    default -> sessBoundBalanced++;
+                }
+            }
+        }
+
         String lineA = String.format(
             Locale.ROOT,
             "[PZViewpointOptimizer][PERF][%s][%s] fps=%.1f(1%%low=%.1f) frameMs=%.2f(p95=%.2f,p99=%.2f,max=%.1f,h20=%d,h50=%d) | bound=%s | mainMs=%.2f(max=%.1f,h50=%d,vp=%.2f:cache=%.2f,far=%.2f,snap=%.2f) | rcpuMs=%.2f gpuMs=%.2f | draws=%d(mesh=%d,cook=%d) | vpoMs(upMax=%.2f,upAvg=%.2f,cull=%.2f)",
@@ -475,6 +523,30 @@ public final class FrameTimeTelemetry {
             sb.append(names[idx]).append('=').append(String.format(Locale.ROOT, "%.2f", values[idx]));
         }
         return sb.toString();
+    }
+
+    /** Formats running session FPS, hitch, frame/pass ms, and bottleneck totals in O(1). */
+    public static String formatSessionPerfSummary() {
+        synchronized (SESSION_LOCK) {
+            if (sessSamples <= 0) {
+                return "secs=0(booting)";
+            }
+            double n = sessSamples;
+            double fMin = (sessFpsMin == Double.MAX_VALUE) ? 0.0 : sessFpsMin;
+            double lMin = (sessLow1Min == Double.MAX_VALUE) ? 0.0 : sessLow1Min;
+            return String.format(
+                Locale.ROOT,
+                "secs=%d fps(avg=%.1f,min=%.1f,max=%.1f) 1%%low(avg=%.1f,min=%.1f) | mainMs(avg=%.1f,max=%.1f) rcpuMs(avg=%.2f) gpuMs(avg=%.2f) | hitches(h20=%d,h50=%d) frameMax=%.1fms drawsMax=%d(mesh=%d) | bound(MAIN=%d,RCPU=%d,GPU=%d,BAL=%d)",
+                sessSamples,
+                sessFpsSum / n, fMin, sessFpsMax,
+                sessLow1Sum / n, lMin,
+                sessMainMsSum / n, sessMainMaxMs,
+                sessRcpuMsSum / n, sessGpuMsSum / n,
+                sessHitch20Total, sessHitch50Total, sessFrameMaxMs,
+                sessMaxDraws, sessMaxMeshDraws,
+                sessBoundMain, sessBoundRcpu, sessBoundGpu, sessBoundBalanced
+            );
+        }
     }
 
     private FrameTimeTelemetry() {}

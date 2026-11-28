@@ -257,19 +257,30 @@ public final class OptimizerConfig {
     }
 
     /**
+     * Scales a Viewpoint pool upward when chosen < target, never passing a negative raise()
+     * offset that would produce a negative cap() if a preset later lowers chosen.
+     */
+    private static void applyPoolFloor(Pool pool, long targetCapBytes, boolean clampLimit) {
+        if (pool == null) {
+            return;
+        }
+        long clamped = Math.max(0L, targetCapBytes);
+        long chosen = Math.max(0L, pool.chosen());
+        pool.raise(chosen < clamped ? (clamped - chosen) : 0L);
+        if (clampLimit) {
+            pool.limit(clamped > 0L ? clamped : Long.MAX_VALUE);
+        }
+    }
+
+    /**
      * Dynamically scales Viewpoint memory pools along independent Memory & VRAM axes without
      * clobbering user config files. Raises Pool.WALLS to prevent 64 MiB wall-face pool saturation.
      */
     public static void applyViewpointHardwarePools() {
         try {
             HardwareSnapshot s = activeSnapshot;
-            long targetPackCap = getDynamicPoolCapBytes();
-            Pool.PACKS.raise(targetPackCap - Pool.PACKS.chosen());
-
-            long targetWallCap = getWallPoolCapBytes();
-            if (targetWallCap > Pool.WALLS.chosen()) {
-                Pool.WALLS.raise(targetWallCap - Pool.WALLS.chosen());
-            }
+            applyPoolFloor(Pool.PACKS, getDynamicPoolCapBytes(), true);
+            applyPoolFloor(Pool.WALLS, getWallPoolCapBytes(), false);
 
             int m = s.memTier;
             Pool.SHELL.limit(HardwareProfiler.SHELL_POOL_MIB[m] > 0 ? ((long) HardwareProfiler.SHELL_POOL_MIB[m] << 20) : Long.MAX_VALUE);

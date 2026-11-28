@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.1.3 Universal)
+# PZViewpointOptimizer (v4.1.4 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -184,17 +184,23 @@ This compiles `src/java` with Java 25, bundles `src/resources/shaders/*.comp` in
 
 ## Forensic Telemetry Log
 
-Every run writes a live 1-second diagnostic log to `%USERPROFILE%\Zomboid\PZViewpointOptimizer_telemetry.log`:
+Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFILE%\Zomboid\PZViewpointOptimizer_telemetry.log` (all disk I/O runs on a dedicated background writer thread):
 - `[HW]` — 4-Axis hardware profile (`RAM`, `VRAM`, `GPU@Res/Hz`, `CPU`, active BC7/BC3 format, DSA).
 - `[JVM]` — Active Java garbage collector (`Shenandoah` / `G1`) and active JVM heap/GC launch flags.
+- `[MODS]` / `[MODS-LIST]` — Active mod count & full mod ID list (emitted only when loaded mods or Viewpoint 3D pack states change), Viewpoint active pack/model counts, startup texture baseline (`bootTex`), and live texture totals (`liveTex`).
 - `[TELEMETRY]` — Working Set (`osWS`), Commit (`commit`), free physical RAM, Java Heap (`used/committed`, `max`, `soft`), direct/ImageData buffers, Governor scales, `vramUsed`, `atlasBC`/`floorBC`/`shellQ` savings, `drs(...)`, `cpuOpt(...)`, `gpuMip`, `amd=Y/N`, and Viewpoint memory pools.
 - `[PERF]` — Average FPS, `1% low`, `frameMs` (`p95`/`p99`/`max`, `h20`/`h50` hitches), bottleneck classifier (`GPU` / `RCPU` / `MAIN` / `BALANCED`), and top GPU/RCPU sub-passes.
+- `[SESSION]` — Periodic (`15s`) + clean-shutdown one-line session rollup: active mods & 3D packs, session FPS (`avg`/`min`/`max`), `1% low` (`avg`/`min`), `mainMs`/`rcpuMs`/`gpuMs`, total `h20`/`h50` hitches, peak frame/draw counts, bottleneck second totals (`MAIN`/`RCPU`/`GPU`/`BAL`), peak OS RAM/Commit/Heap, peak VRAM/Textures, and total VRAM saved.
 
 ---
 
 ## Version History (v4.1.x)
 
-- **v4.1.3 (Current):**
+- **v4.1.4 (Current):**
+  - Fixed `KeptShell` + `ShellCache` 28-byte quantized shell disk cache compatibility (`cells`, `bytes`, `read`, plus distinct 28B `ShellCache.key` fingerprint), eliminating the `ArrayIndexOutOfBoundsException: length 512` error so far-world shell blocks persist cleanly to disk across loads.
+  - Added non-negative floor & VRAM limit protection for `Pool.PACKS` / `Pool.WALLS` (`applyPoolFloor`) so preset switches never produce negative `Pool.PACKS.cap()`.
+  - Added non-blocking async buffered disk telemetry (`PZViewpointOptimizer-LogWriter`), delta-only `[MODS]`/`[MODS-LIST]` tracking, and zero-overhead `[SESSION]` rollups (`FPS avg/min/max`, `1% low`, `h20/h50`, bottleneck seconds, and RAM/Heap/VRAM/Texture peaks) in `PZViewpointOptimizer_telemetry.log`.
+- **v4.1.3:**
   - Pure Java-native world-load, `SoftHeap` (`WORLD_LOAD -> STEADY`), upload hitch-shield, and 2s `BottleneckGovernor` / `DRS` fallback when joining saves or MP servers whose mod list omitted the Lua entrypoint.
   - Low-reclaim Watchdog GC stutter shield (`10` min backoff after 2 consecutive `< 128 MiB` committed heap reclaims; single-pass Watchdog `System.gc()`).
   - Added `[JVM]` collector/flag diagnostic header line to telemetry logs.
@@ -205,7 +211,7 @@ Every run writes a live 1-second diagnostic log to `%USERPROFILE%\Zomboid\PZView
 
 ## Türkçe Özet / Kılavuz
 
-**PZViewpointOptimizer (v4.1.3 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
+**PZViewpointOptimizer (v4.1.4 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
 
 - **Kurulum Sırası (Yalnızca Client):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`
 - **Öne Çıkan Özellikler:**

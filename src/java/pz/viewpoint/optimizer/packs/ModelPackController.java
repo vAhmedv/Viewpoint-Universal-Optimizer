@@ -204,6 +204,46 @@ public final class ModelPackController {
         }
     }
 
+    private static volatile int[] cachedPackStats = { 0, 0, 0, 0 };
+
+    /**
+     * Non-blocking snapshot of loaded Viewpoint 3D packs and models:
+     * { totalPacks, activePacks, totalModels, activeModels }.
+     * Falls back cleanly to last valid snapshot on ConcurrentModificationException.
+     */
+    @SuppressWarnings("unchecked")
+    public static int[] snapshotPackStats() {
+        ensurePackReflection();
+        if (fPacksList == null || fPackModels == null || fPackOn == null) {
+            return cachedPackStats;
+        }
+        try {
+            Object rawList = fPacksList.get(null);
+            if (!(rawList instanceof List<?> rawPacks)) {
+                return cachedPackStats;
+            }
+            int totalPacks = 0, activePacks = 0, totalModels = 0, activeModels = 0;
+            for (Object p : rawPacks) {
+                if (p == null) continue;
+                totalPacks++;
+                Object rawModels = fPackModels.get(p);
+                int models = (rawModels instanceof Map<?, ?> map) ? map.size() : 0;
+                totalModels += models;
+                if (fPackOn.getBoolean(p)) {
+                    activePacks++;
+                    activeModels += models;
+                }
+            }
+            int[] snap = new int[] { totalPacks, activePacks, totalModels, activeModels };
+            cachedPackStats = snap;
+            return snap;
+        } catch (ConcurrentModificationException ignored) {
+            return cachedPackStats;
+        } catch (Throwable ignored) {
+            return cachedPackStats;
+        }
+    }
+
     public static void setPackEnabled(String key, boolean enabled, boolean persistAndRebind) {
         if (key == null || key.isBlank()) {
             return;

@@ -1,5 +1,5 @@
 version=1
-title=PZViewpointOptimizer (v4.1.3 Universal)
+title=PZViewpointOptimizer (v4.1.4 Universal)
 description=[h2]What This Mod Does[/h2]
 description=[b]PZViewpointOptimizer[/b] is a universal, client-side performance, peak-RAM, VRAM, and CPU optimization layer for [b]Project Viewpoint (Build 42)[/b]. It accelerates all Viewpoint 3D model packs cleanly with near-zero visual loss, hardware-aware safety guards, and zero bundled third-party assets.
 description=
@@ -13,8 +13,9 @@ description=[*][b]Low-Preset 3D Models & Per-Pack Live Manager:[/b] Keeps 3D mod
 description=[*][b]Universal Hardware Support & Auto AMD GPU Guard:[/b] 4-Axis Hardware Profiler (RAM / VRAM / GPU / CPU), 28-byte quantized ShellArena vertices (-30% shell VRAM), warm UCACHE disk cache, and automatic AMD/Radeon pose compute barriers & safe sampler switches (0% overhead on NVIDIA/Intel).
 description=[/list]
 description=
-description=[h2]What's New in v4.1.3 (Added / Improved / Fixed)[/h2]
+description=[h2]What's New in v4.1.4 (Added / Improved / Fixed)[/h2]
 description=[list]
+description=[*][b]v4.1.4 Far-World Shell Cache, Pool Safety & Zero-Stutter Telemetry:[/b] Fixed Viewpoint's [code]KeptShell[/code] / [code]ShellCache[/code] disk cache compatibility with 28-byte quantized [code]ShellArena[/code] vertices (isolates 28B disk cache fingerprints and eliminates the [code]length 512[/code] [code]ArrayIndexOutOfBoundsException[/code] so far-world shell blocks save/load cleanly); guarded [code]Pool.PACKS[/code] / [code]Pool.WALLS[/code] against negative [code]cap()[/code] across preset switches; moved telemetry disk I/O to a non-blocking async daemon writer and added `[MODS]`, `[MODS-LIST]`, and `[SESSION]` comparison rollups (FPS avg/min/max, 1% low, hitches, textures, mod/pack counts, and peak RAM/VRAM).
 description=[*][b]v4.1.3 Reliability & Stutter Fixes:[/b] Added a pure Java-native world-load, SoftHeap phase (`WORLD_LOAD -> STEADY`), upload hitch-shield, and 2s BottleneckGovernor/DRS fallback so everything still runs automatically even when joining saves or MP servers without re-adding the mod's Lua script; added low-reclaim Watchdog GC backoff so non-uncommitting heaps skip repeated background [code]System.gc()[/code] stutter pauses; added `[JVM]` collector/flag line to forensic telemetry headers.
 description=[*][b]v4.1.1 Core Additions:[/b] 3-phase Adaptive SoftMaxHeapSize with real GC MXBean live-heap tracking; OpenGL 4.3 premultiply + max-alpha mipmap compute shader; distant zombie pose thinning & speed-adaptive character range; ChunkBuilds/FarWorld CPU streaming governor; Do-No-Harm step verification + auto-rollback/parking; monitor Hz/FPS-lock cap; automatic AMD GPU pose barrier & shader guard; early RenderThread GL probing; Preset-page quick 3D controls & per-pack 3D model toggle manager (grouped by mod).
 description=[*][b]Improved / Removed:[/b] Simplified [b]Delete -> Optimizer[/b] settings into 2 clean main cards + collapsible Advanced groups; Extended Governor restores original preset; removed [code]PackLoads.WORKER[/code] MAIN-pressure throttling and Metaspace startup class pre-warmer.
