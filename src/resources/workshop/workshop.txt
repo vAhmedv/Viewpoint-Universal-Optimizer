@@ -26,6 +26,9 @@ description=[*]Enable order: [b]ZombieBuddy[/b] -> [b]Viewpoint[/b] -> [b]PZView
 description=[*]Press [b]Delete[/b] in game: use quick checkboxes beside [b]Graphics -> Preset[/b], or open [b]Optimizer[/b] in the left menu for individual 3D pack toggles and tuning.
 description=[/list]
 description=
+description=[h2]Open Source (GitHub)[/h2]
+description=[url=https://github.com/vAhmedv/Viewpoint-Universal-Optimizer]View Source Code & Documentation on GitHub[/url]
+description=
 description=[h2]Türkçe Özet[/h2]
 description=Build 42 Project Viewpoint için görüntü kalitesini bozmadan RAM zirvesini, VRAM ve CPU yükünü düşüren kapsamlı optimizasyon modu. GPU Compute BC7/BC3 doku & Max-Alpha mipmap sıkıştırma, akıllı SoftMaxHeapSize RAM kontrolü, uzak zombi/sürüş CPU optimizasyonu, işe yaramayan adımı geri alan Do-No-Harm Governor, AMD GPU uyumluluk kalkanı, en düşük (Low) presette 3D modelleri açık tutma ve sol menüdeki [b]Optimizer -> 3D Model Packs[/b] sekmesinden paketleri tek tek (ör. 3D Fences açık, 3D Doors kapalı) canlı aç/kapa desteği sunar.
 tags=Build 42;Framework;Misc;QoL
