@@ -34,6 +34,8 @@ public final class GlBackend {
 
     public static volatile boolean initialized = false;
     public static volatile boolean dsaSupported = false;
+    public static volatile boolean bufferStorageSupported = false;
+    public static volatile boolean texStorageSupported = false;
     public static volatile boolean bptcSupported = false;
     public static volatile boolean s3tcSupported = false;
     public static volatile boolean computeSupported = true;
@@ -67,6 +69,8 @@ public final class GlBackend {
                 return;
             }
             dsaSupported = caps.OpenGL45 || caps.GL_ARB_direct_state_access;
+            bufferStorageSupported = caps.OpenGL44 || caps.GL_ARB_buffer_storage || dsaSupported;
+            texStorageSupported = caps.OpenGL42 || caps.GL_ARB_texture_storage || dsaSupported;
             bptcSupported = caps.GL_ARB_texture_compression_bptc || caps.OpenGL42;
             s3tcSupported = caps.GL_EXT_texture_compression_s3tc;
             computeSupported = caps.OpenGL43 || caps.GL_ARB_compute_shader;
@@ -132,7 +136,11 @@ public final class GlBackend {
         int prev = GL11.glGetInteger(GL_COPY_WRITE_BUFFER_BINDING);
         int buf = GL15.glGenBuffers();
         GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, buf);
-        GL44.glBufferStorage(GL31.GL_COPY_WRITE_BUFFER, byteSize, flags);
+        if (bufferStorageSupported) {
+            GL44.glBufferStorage(GL31.GL_COPY_WRITE_BUFFER, byteSize, flags);
+        } else {
+            GL15.glBufferData(GL31.GL_COPY_WRITE_BUFFER, byteSize, GL15.GL_STATIC_DRAW);
+        }
         GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, prev);
         return buf;
     }
@@ -174,7 +182,15 @@ public final class GlBackend {
         int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int tex = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
-        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, levels, internalFormat, width, height);
+        if (texStorageSupported) {
+            GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, levels, internalFormat, width, height);
+        } else {
+            for (int m = 0; m < levels; m++) {
+                int mw = Math.max(1, width >> m);
+                int mh = Math.max(1, height >> m);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, m, internalFormat, mw, mh, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+            }
+        }
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, levels - 1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
         return tex;

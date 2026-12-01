@@ -205,20 +205,27 @@ public final class BottleneckGovernor {
     public static int resolveEffectiveTargetFps() {
         int hz = 0;
         int lock = 0;
+        boolean vpUncappedKnown = false;
         try { hz = FrameCaps.refreshRate(); } catch (Throwable ignored) {}
         try {
-            if (!FrameCaps.uncappedNow(true)) {
-                int fc = FrameCaps.gameCap();
-                if (fc > 0) lock = fc;
+            int fc = FrameCaps.gameCap();
+            if (fc > 0) {
+                lock = fc;
+            } else {
+                // Viewpoint explicitly manages game cap via viewpoint-frame-caps.properties (0 = uncapped).
+                // Do not let stale PerformanceSettings default (e.g. 30) clamp Governor/DRS when Viewpoint is uncapped.
+                vpUncappedKnown = true;
             }
         } catch (Throwable ignored) {}
-        try {
-            boolean uncapped = PerformanceSettings.instance != null && PerformanceSettings.instance.isFramerateUncapped();
-            if (!uncapped) {
-                int pf = PerformanceSettings.getLockFPS();
-                if (pf > 0) lock = (lock > 0) ? Math.min(lock, pf) : pf;
-            }
-        } catch (Throwable ignored) {}
+        if (!vpUncappedKnown && lock <= 0) {
+            try {
+                boolean uncapped = PerformanceSettings.instance != null && PerformanceSettings.instance.isFramerateUncapped();
+                if (!uncapped) {
+                    int pf = PerformanceSettings.getLockFPS();
+                    if (pf > 0) lock = pf;
+                }
+            } catch (Throwable ignored) {}
+        }
         return computeEffectiveTargetFps(OptimizerConfig.targetFps, hz, lock);
     }
 

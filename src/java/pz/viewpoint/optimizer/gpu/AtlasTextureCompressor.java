@@ -3,9 +3,9 @@ package pz.viewpoint.optimizer.gpu;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -40,9 +40,9 @@ public final class AtlasTextureCompressor {
     private static Field fImgMipMaps, fImgPremulDone;
     private static final AtomicInteger atlasCleanCount = new AtomicInteger();
 
-    // Tracks compressed TextureID instances so setData() guards can safely fall back to RGBA8
+    // Tracks compressed TextureID instances cleanly via weak keys so GC can reclaim unloaded textures
     private static final Set<Object> COMPRESSED_IDS = Collections.synchronizedSet(
-        Collections.newSetFromMap(new IdentityHashMap<>())
+        Collections.newSetFromMap(new WeakHashMap<>())
     );
 
     private static void ensureReflection() throws Exception {
