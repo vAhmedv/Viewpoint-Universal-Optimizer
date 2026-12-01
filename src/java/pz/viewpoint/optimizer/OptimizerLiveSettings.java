@@ -73,6 +73,7 @@ public final class OptimizerLiveSettings {
     private static LiveSettings.Choice sTexCompression;
     private static LiveSettings.Choice sTexSizeCap;
     private static LiveSettings.Toggle sRuntimeLod;
+    private static LiveSettings.Toggle sLod2BoxProxies;
     private static LiveSettings.Number sDiskCacheQuota;
     private static LiveSettings.Toggle sClearDiskCache;
 
@@ -80,6 +81,7 @@ public final class OptimizerLiveSettings {
     private static LiveSettings.Number sMinPackRing;
     private static LiveSettings.Number sLod0Distance;
     private static LiveSettings.Number sLod1Distance;
+    private static LiveSettings.Toggle sLockLodDistances;
     private static LiveSettings.Number sShadowMaxDistance;
     private static LiveSettings.Number sShadowMinPropSize;
 
@@ -243,6 +245,9 @@ public final class OptimizerLiveSettings {
             sRuntimeLod = LiveSettings.toggle("vpo.runtimeLod", "Runtime 3-Tier LOD Generation", "Optimizer/Advanced > Universal Cache & Culling", true);
             sRuntimeLod.describe("Generates LOD1 and alpha-aware LOD2 meshes cleanly on background workers.");
 
+            sLod2BoxProxies = LiveSettings.toggle("vpo.lod2BoxProxies", "Far Solid Box Proxies (LOD2 Cubes)", "Optimizer/Advanced > Universal Cache & Culling", false);
+            sLod2BoxProxies.describe("Optional Potato-GPU boost: replaces distant solid rectangular furniture with 12-tri box proxies (foliage/bushes always stay detailed; OFF keeps full silhouettes everywhere).");
+
             sDiskCacheQuota = LiveSettings.number("vpo.diskCacheQuotaMiB", "Disk Cache Quota (MiB)", "Optimizer/Advanced > Universal Cache & Culling", 256.0f, 2048.0f, 128.0f, (float) OptimizerConfig.diskCacheQuotaMiB);
             sDiskCacheQuota.describe("Maximum local disk space used under Zomboid/ViewpointOptimizerCache.");
 
@@ -253,11 +258,14 @@ public final class OptimizerLiveSettings {
             sMinPackRing = LiveSettings.number("vpo.minPackRing", "3D Model Ring (chunks)", "Optimizer/Advanced > LOD & Distance", 2.0f, 8.0f, 1.0f, (float) OptimizerConfig.baseMinPackRing);
             sMinPackRing.describe("Chunk radius around the player rendering 3D models.");
 
-            sLod0Distance = LiveSettings.number("vpo.lod0Distance", "LOD0 Full Detail Distance (tiles)", "Optimizer/Advanced > LOD & Distance", 5.0f, 36.0f, 1.0f, OptimizerConfig.baseLod0Distance);
+            sLod0Distance = LiveSettings.number("vpo.lod0Distance", "LOD0 Full Detail Distance (tiles)", "Optimizer/Advanced > LOD & Distance", 5.0f, 72.0f, 1.0f, OptimizerConfig.baseLod0Distance);
             sLod0Distance.describe("Distance in tiles for full-detail LOD0 geometry.");
 
-            sLod1Distance = LiveSettings.number("vpo.lod1Distance", "LOD1 Simplified 3D Distance (tiles)", "Optimizer/Advanced > LOD & Distance", 10.0f, 72.0f, 2.0f, OptimizerConfig.baseLod1Distance);
-            sLod1Distance.describe("Distance in tiles for LOD1 geometry; farther switches cleanly to LOD2.");
+            sLod1Distance = LiveSettings.number("vpo.lod1Distance", "LOD1 Simplified 3D Distance (tiles)", "Optimizer/Advanced > LOD & Distance", 10.0f, 160.0f, 2.0f, OptimizerConfig.baseLod1Distance);
+            sLod1Distance.describe("Distance in tiles for LOD1 geometry; set high (120-160) to disable far LOD2 switching live.");
+
+            sLockLodDistances = LiveSettings.toggle("vpo.lockLodDistances", "Lock Manual LOD Distances", "Optimizer/Advanced > LOD & Distance", false);
+            sLockLodDistances.describe("Prevents BottleneckGovernor from lowering your custom LOD0/LOD1 distances during FPS drops.");
 
             sShadowMaxDistance = LiveSettings.number("vpo.shadowMaxDistance", "Shadow Max Distance (tiles)", "Optimizer/Advanced > LOD & Distance", 8.0f, 64.0f, 2.0f, OptimizerConfig.baseShadowMaxDistance);
             sShadowMaxDistance.describe("Maximum distance for 3D model props casting sun shadows.");
@@ -285,7 +293,7 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.keepModelsOnLowPreset = lastKeepModelsLowPreset;
             syncFromUi();
 
-            System.out.println("[PZViewpointOptimizer] Registered v4.2.0 Universal settings in Viewpoint Delete window (tab: Optimizer)");
+            System.out.println("[PZViewpointOptimizer] Registered v4.2.1 Universal settings in Viewpoint Delete window (tab: Optimizer)");
         } catch (Throwable t) {
             System.err.println("[PZViewpointOptimizer] Failed registering Viewpoint LiveSettings: " + t);
         }
@@ -382,6 +390,12 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.texCompressionMode = sTexCompression.get();
             OptimizerConfig.texSizeCapMode = sTexSizeCap.get();
             OptimizerConfig.runtimeLodEnabled = sRuntimeLod.get();
+            if (sLod2BoxProxies != null) {
+                OptimizerConfig.lod2BoxProxiesEnabled = sLod2BoxProxies.get();
+            }
+            if (sLockLodDistances != null) {
+                OptimizerConfig.lockLodDistances = sLockLodDistances.get();
+            }
             OptimizerConfig.diskCacheQuotaMiB = Math.max(256, sDiskCacheQuota.getInt());
 
             if (sClearDiskCache.get()) {

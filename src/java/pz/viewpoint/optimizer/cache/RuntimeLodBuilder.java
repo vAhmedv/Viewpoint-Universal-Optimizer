@@ -16,6 +16,13 @@ public final class RuntimeLodBuilder {
     public static final int FLAG_ALPHA_CUTOUT = 1;
     public static final int FLAG_THIN_ARCH = 2;
     public static final int FLAG_HAS_EMISSIVE = 4;
+    public static final int FLAG_FOLIAGE = 8;
+
+    private static final String[] FOLIAGE_KEYWORDS = {
+        "bush", "shrub", "hedge", "tree", "leaf", "leaves", "foliage", "plant", "fern",
+        "vine", "weed", "grass", "flower", "flora", "branch", "twig", "vegetation",
+        "sapling", "bough", "canopy", "briar", "bramble", "thicket", "f_bushes"
+    };
 
     public static final class Result {
         public final float[] bounds6;
@@ -68,8 +75,25 @@ public final class RuntimeLodBuilder {
         int artH,
         boolean generateLods
     ) {
+        return build(l0Verts, l0Indices, mip0Rgba, mip0StridePx, artW, artH, generateLods, null, false, false);
+    }
+
+    public static Result build(
+        float[] l0Verts,
+        int[] l0Indices,
+        byte[] mip0Rgba,
+        int mip0StridePx,
+        int artW,
+        int artH,
+        boolean generateLods,
+        String assetHint,
+        boolean knownAlphaCutout,
+        boolean allowBoxProxies
+    ) {
         float[] bounds = computeBounds6(l0Verts);
-        int flags = classifyModel(l0Verts, l0Indices, bounds, mip0Rgba, mip0StridePx, artW, artH);
+        int flags = classifyModel(
+            l0Verts, l0Indices, bounds, mip0Rgba, mip0StridePx, artW, artH, assetHint, knownAlphaCutout
+        );
 
         if (!generateLods) {
             return new Result(bounds, flags, l0Verts, l0Indices, null, null, null, null);
@@ -80,21 +104,19 @@ public final class RuntimeLodBuilder {
         float[] l1V = (lod1 != null) ? lod1.verts : null;
         int[] l1I = (lod1 != null) ? lod1.indices : null;
 
-        // LOD2: Solid 12-tri AABB box ONLY for solid opaque non-thin props;
-        // Thin/perforated/alpha-cutout props keep perforated 4x4x4 clustered mesh or alias LOD1!
+        // LOD2: Solid 12-tri AABB box ONLY when explicitly allowed, never for foliage/alpha/thin/organic shapes
         float[] l2V = null;
         int[] l2I = null;
-        boolean solidOpaque = (flags & (FLAG_ALPHA_CUTOUT | FLAG_THIN_ARCH)) == 0;
+        boolean eligibleForBox = allowBoxProxies
+            && (flags & (FLAG_ALPHA_CUTOUT | FLAG_THIN_ARCH | FLAG_FOLIAGE)) == 0;
         int baseTriCount = (l1I != null ? l1I.length : l0Indices.length) / 3;
 
-        if (solidOpaque) {
-            if (baseTriCount > 16) {
-                MeshPair box = buildSolidLod2Box(l0Verts, l0Indices, bounds, mip0Rgba, mip0StridePx, artW, artH);
-                l2V = box.verts;
-                l2I = box.indices;
-            }
+        if (eligibleForBox && baseTriCount > 24 && isBoxySolidMesh(l0Verts, bounds)) {
+            MeshPair box = buildSolidLod2Box(l0Verts, l0Indices, bounds, mip0Rgba, mip0StridePx, artW, artH);
+            l2V = box.verts;
+            l2I = box.indices;
         } else {
-            // Perforated/thin architecture: coarse 4x4x4 cluster preserves holes/transparency
+            // Silhouette-preserving 4x4x4 cluster keeps bushes, foliage, and curved props natural at distance
             float[] srcV = (l1V != null) ? l1V : l0Verts;
             int[] srcI = (l1I != null) ? l1I : l0Indices;
             MeshPair coarse = buildClusteredLod(srcV, srcI, bounds, 4.0f, 4.0f, 8, 80);
@@ -107,11 +129,90 @@ public final class RuntimeLodBuilder {
         return new Result(bounds, flags, l0Verts, l0Indices, l1V, l1I, l2V, l2I);
     }
 
+    public static boolean isFoliageHint(String assetHint) {
+        if (assetHint == null || assetHint.isEmpty()) {
+            return false;
+        }
+        String low = assetHint.toLowerCase(java.util.Locale.ROOT);
+        for (String kw : FOLIAGE_KEYWORDS) {
+            if (low.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether a tight rgba texture has meaningful alpha transparency so sibling models
+     * reusing the same deduplicated texture never lose alpha-cutout classification.
+     */
+    public static boolean detectTextureHasAlpha(byte[] tightRgba, int w, int h) {
+        if (tightRgba == null || w <= 0 || h <= 0) {
+            return false;
+        }
+        int stepX = Math.max(1, w / 32);
+        int stepY = Math.max(1, h / 32);
+        int sampled = 0;
+        int transparent = 0;
+        for (int y = 0; y < h; y += stepY) {
+            for (int x = 0; x < w; x += stepX) {
+                int off = (y * w + x) * 4 + 3;
+                if (off < tightRgba.length) {
+                    if ((tightRgba[off] & 0xFF) < 230) {
+                        transparent++;
+                    }
+                    sampled++;
+                }
+            }
+        }
+        return sampled > 0 && ((double) transparent / sampled) >= 0.04;
+    }
+
+    /**
+     * Rejects organic/round blobs (bushes, rocks, foliage mounds) so only genuinely flat-sided
+     * rectangular furniture (crates, cabinets, fridges) can ever use a 12-tri AABB proxy.
+     */
+    private static boolean isBoxySolidMesh(float[] verts, float[] bounds) {
+        if (verts == null || verts.length < 27) {
+            return false;
+        }
+        float minX = bounds[0], minY = bounds[1], minZ = bounds[2];
+        float extX = Math.max(0.01f, bounds[3] - minX);
+        float extY = Math.max(0.01f, bounds[4] - minY);
+        float extZ = Math.max(0.01f, bounds[5] - minZ);
+        int vCount = verts.length / 9;
+        int step = Math.max(1, vCount / 64);
+        int nearBoundary = 0;
+        int checked = 0;
+        for (int vi = 0; vi < vCount; vi += step) {
+            int o = vi * 9;
+            float nx = (verts[o] - minX) / extX;
+            float ny = (verts[o + 1] - minY) / extY;
+            float nz = (verts[o + 2] - minZ) / extZ;
+            boolean onFace = nx < 0.08f || nx > 0.92f
+                || ny < 0.08f || ny > 0.92f
+                || nz < 0.08f || nz > 0.92f;
+            if (onFace) {
+                nearBoundary++;
+            }
+            checked++;
+        }
+        return checked > 0 && ((double) nearBoundary / checked) >= 0.72;
+    }
+
     private static int classifyModel(
         float[] verts, int[] indices, float[] bounds,
-        byte[] mip0Rgba, int stridePx, int artW, int artH
+        byte[] mip0Rgba, int stridePx, int artW, int artH,
+        String assetHint, boolean knownAlphaCutout
     ) {
         int flags = FLAG_NONE;
+
+        if (isFoliageHint(assetHint)) {
+            flags |= FLAG_FOLIAGE | FLAG_ALPHA_CUTOUT;
+        }
+        if (knownAlphaCutout) {
+            flags |= FLAG_ALPHA_CUTOUT;
+        }
 
         for (int i = 8; i < verts.length; i += 9) {
             int pb = Float.floatToRawIntBits(verts[i]);
@@ -130,7 +231,7 @@ public final class RuntimeLodBuilder {
             flags |= FLAG_THIN_ARCH;
         }
 
-        if (mip0Rgba != null && artW > 0 && artH > 0 && stridePx >= artW && indices.length >= 3) {
+        if ((flags & FLAG_ALPHA_CUTOUT) == 0 && mip0Rgba != null && artW > 0 && artH > 0 && stridePx >= artW && indices.length >= 3) {
             int opaque = 0;
             int sampled = 0;
             int step = Math.max(3, ((indices.length / 3) / 64) * 3);
@@ -140,11 +241,16 @@ public final class RuntimeLodBuilder {
                 int i2 = indices[t + 2] * 9;
                 float u = (verts[i0 + 6] + verts[i1 + 6] + verts[i2 + 6]) * (1.0f / 3.0f);
                 float v = (verts[i0 + 7] + verts[i1 + 7] + verts[i2 + 7]) * (1.0f / 3.0f);
-                int alpha = sampleAlpha(mip0Rgba, stridePx, artW, artH, u, v);
-                if (alpha >= 200) opaque++;
+                int aMin = Math.min(
+                    Math.min(sampleAlpha(mip0Rgba, stridePx, artW, artH, u, v),
+                             sampleAlpha(mip0Rgba, stridePx, artW, artH, verts[i0 + 6], verts[i0 + 7])),
+                    Math.min(sampleAlpha(mip0Rgba, stridePx, artW, artH, verts[i1 + 6], verts[i1 + 7]),
+                             sampleAlpha(mip0Rgba, stridePx, artW, artH, verts[i2 + 6], verts[i2 + 7]))
+                );
+                if (aMin >= 230) opaque++;
                 sampled++;
             }
-            if (sampled > 0 && ((double) opaque / sampled) < 0.85) {
+            if (sampled > 0 && ((double) opaque / sampled) < 0.90) {
                 flags |= FLAG_ALPHA_CUTOUT;
             }
         }

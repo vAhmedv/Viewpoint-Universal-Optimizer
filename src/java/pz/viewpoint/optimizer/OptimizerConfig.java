@@ -32,6 +32,8 @@ public final class OptimizerConfig {
     public static volatile boolean keepModelsOnLowPreset = true;
     public static volatile boolean universalCacheEnabled = true;
     public static volatile boolean runtimeLodEnabled = true;
+    public static volatile boolean lod2BoxProxiesEnabled = false;
+    public static volatile boolean lockLodDistances = false;
     public static volatile boolean gpuComputeEnabled = true;
     public static volatile boolean roomOcclusionEnabled = true;
     public static volatile boolean shadowCullingEnabled = true;

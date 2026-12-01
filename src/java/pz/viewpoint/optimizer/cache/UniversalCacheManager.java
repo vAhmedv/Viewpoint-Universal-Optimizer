@@ -36,6 +36,7 @@ public final class UniversalCacheManager {
     public static final int MAGIC_UMSH = 0x48534D55; // "UMSH" LE
     public static final int MAGIC_UTEX = 0x58455455; // "UTEX" LE
     public static final int FORMAT_VERSION = 1;
+    public static final int MESH_FORMAT_VERSION = 2; // v4.2.1: invalidates legacy cube-box LOD2 caches cleanly
 
     private static volatile Path cacheRoot = Path.of(
         System.getProperty("user.home", "."),
@@ -76,6 +77,7 @@ public final class UniversalCacheManager {
         public final long[] texSizes;
         public final long[] texMtimes;
         public final boolean lodEnabled;
+        public final boolean boxProxies;
         public final int flags;
         public final float[] bounds6;
         public final long texHash;
@@ -87,7 +89,7 @@ public final class UniversalCacheManager {
         DecodedMesh(
             long objSize, long objMtime, String mtlPath, long mtlSize, long mtlMtime,
             String[] texPaths, long[] texSizes, long[] texMtimes,
-            boolean lodEnabled, int flags, float[] bounds6, long texHash, int origW, int origH,
+            boolean lodEnabled, boolean boxProxies, int flags, float[] bounds6, long texHash, int origW, int origH,
             int l0VCnt, int l0ICnt, int l1VCnt, int l1ICnt, int l2VCnt, int l2ICnt, byte[] payloadLe
         ) {
             this.objSize = objSize;
@@ -99,6 +101,7 @@ public final class UniversalCacheManager {
             this.texSizes = texSizes;
             this.texMtimes = texMtimes;
             this.lodEnabled = lodEnabled;
+            this.boxProxies = boxProxies;
             this.flags = flags;
             this.bounds6 = bounds6;
             this.texHash = texHash;
@@ -135,6 +138,8 @@ public final class UniversalCacheManager {
     public static final ConcurrentHashMap<String, TexMeta> ART_KEY_META = new ConcurrentHashMap<>(2048);
     // TexHash -> TexMeta header registry (avoids disk read when texture is already GPU-resident)
     public static final ConcurrentHashMap<Long, TexMeta> TEX_META_BY_HASH = new ConcurrentHashMap<>(2048);
+    // TexHash -> alpha-cutout flag so sibling shared-texture foliage models stay protected
+    public static final ConcurrentHashMap<Long, Boolean> TEX_ALPHA_BY_HASH = new ConcurrentHashMap<>(2048);
     // Mesh key hex -> canonical objFile mapping for on-demand staging misses
     public static final ConcurrentHashMap<String, Long> ARTKEY_TO_MESHHASH = new ConcurrentHashMap<>(4096);
 
@@ -313,6 +318,24 @@ public final class UniversalCacheManager {
         int origW,
         int origH
     ) {
+        writeMeshAtomic(
+            meshHash, objFile, mtlPath, mtlSize, mtlMtime,
+            texPaths, texSizes, texMtimes, lodEnabled, false, lod, texHash, origW, origH
+        );
+    }
+
+    public static void writeMeshAtomic(
+        long meshHash,
+        File objFile,
+        String mtlPath, long mtlSize, long mtlMtime,
+        String[] texPaths, long[] texSizes, long[] texMtimes,
+        boolean lodEnabled,
+        boolean boxProxies,
+        RuntimeLodBuilder.Result lod,
+        long texHash,
+        int origW,
+        int origH
+    ) {
         Path path = meshPath(meshHash);
         try {
             Files.createDirectories(path.getParent());
@@ -326,7 +349,7 @@ public final class UniversalCacheManager {
             ByteArrayOutputStream baos = new ByteArrayOutputStream(16384);
             DataOutputStream dos = new DataOutputStream(baos);
             dos.writeInt(Integer.reverseBytes(MAGIC_UMSH));
-            dos.writeInt(Integer.reverseBytes(FORMAT_VERSION));
+            dos.writeInt(Integer.reverseBytes(MESH_FORMAT_VERSION));
             dos.writeLong(Long.reverseBytes(objFile.length()));
             dos.writeLong(Long.reverseBytes(objFile.lastModified()));
             writeUtf8String(dos, mtlPath != null ? mtlPath : "");
@@ -339,7 +362,8 @@ public final class UniversalCacheManager {
                 dos.writeLong(Long.reverseBytes(texSizes[i]));
                 dos.writeLong(Long.reverseBytes(texMtimes[i]));
             }
-            dos.writeByte(lodEnabled ? 1 : 0);
+            int lodBits = (lodEnabled ? 1 : 0) | (boxProxies ? 2 : 0);
+            dos.writeByte(lodBits);
             dos.writeInt(Integer.reverseBytes(lod.flags));
             for (int i = 0; i < 6; i++) {
                 dos.writeInt(Integer.reverseBytes(Float.floatToRawIntBits(lod.bounds6[i])));
@@ -399,7 +423,7 @@ public final class UniversalCacheManager {
             }
 
             ByteBuffer bb = ByteBuffer.wrap(all, 0, all.length - 4).order(ByteOrder.LITTLE_ENDIAN);
-            if (bb.getInt() != MAGIC_UMSH || bb.getInt() != FORMAT_VERSION) {
+            if (bb.getInt() != MAGIC_UMSH || bb.getInt() != MESH_FORMAT_VERSION) {
                 quietDelete(path);
                 return null;
             }
@@ -421,7 +445,9 @@ public final class UniversalCacheManager {
                 texSizes[i] = bb.getLong();
                 texMtimes[i] = bb.getLong();
             }
-            boolean lodEnabled = bb.get() != 0;
+            int lodBits = bb.get() & 0xFF;
+            boolean lodEnabled = (lodBits & 1) != 0;
+            boolean boxProxies = (lodBits & 2) != 0;
             int flags = bb.getInt();
             float[] bounds6 = new float[6];
             for (int i = 0; i < 6; i++) bounds6[i] = bb.getFloat();
@@ -442,7 +468,7 @@ public final class UniversalCacheManager {
 
             return new DecodedMesh(
                 objSize, objMtime, mtlPath, mtlSize, mtlMtime, texPaths, texSizes, texMtimes,
-                lodEnabled, flags, bounds6, texHash, origW, origH, l0V, l0I, l1V, l1I, l2V, l2I, payload
+                lodEnabled, boxProxies, flags, bounds6, texHash, origW, origH, l0V, l0I, l1V, l1I, l2V, l2I, payload
             );
         } catch (Throwable t) {
             quietDelete(path);
@@ -500,7 +526,8 @@ public final class UniversalCacheManager {
     }
 
     private static boolean isFingerprintValid(File objFile, DecodedMesh mesh) {
-        if (mesh.lodEnabled != OptimizerConfig.runtimeLodEnabled) {
+        if (mesh.lodEnabled != OptimizerConfig.runtimeLodEnabled
+            || mesh.boxProxies != OptimizerConfig.lod2BoxProxiesEnabled) {
             return false;
         }
         if (objFile.length() != mesh.objSize || objFile.lastModified() != mesh.objMtime) {

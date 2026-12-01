@@ -494,8 +494,13 @@ public final class BottleneckGovernor {
         float lod1Factor = Math.min(gpuScale, 0.35f + 0.65f * rcpuScale);
         float drawCallFactor = Math.min(gpuScale, rcpuScale);
 
-        OptimizerConfig.targetLod0Distance = lerp(OptimizerConfig.minLod0Distance, OptimizerConfig.baseLod0Distance, lod0Factor);
-        OptimizerConfig.targetLod1Distance = lerp(OptimizerConfig.minLod1Distance, OptimizerConfig.baseLod1Distance, lod1Factor);
+        if (OptimizerConfig.lockLodDistances) {
+            OptimizerConfig.targetLod0Distance = OptimizerConfig.baseLod0Distance;
+            OptimizerConfig.targetLod1Distance = OptimizerConfig.baseLod1Distance;
+        } else {
+            OptimizerConfig.targetLod0Distance = lerp(OptimizerConfig.minLod0Distance, OptimizerConfig.baseLod0Distance, lod0Factor);
+            OptimizerConfig.targetLod1Distance = lerp(OptimizerConfig.minLod1Distance, OptimizerConfig.baseLod1Distance, lod1Factor);
+        }
         OptimizerConfig.targetShadowMaxDistance = lerp(OptimizerConfig.minShadowMaxDistance, OptimizerConfig.baseShadowMaxDistance, drawCallFactor);
         OptimizerConfig.targetShadowMinPropSize = lerp(OptimizerConfig.maxShadowMinPropSize, OptimizerConfig.baseShadowMinPropSize, drawCallFactor);
         OptimizerConfig.targetSubPixelCullRatio = lerp(OptimizerConfig.maxSubPixelCullRatio, OptimizerConfig.baseSubPixelCullRatio, drawCallFactor);

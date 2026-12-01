@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.2.0 Universal)
+# PZViewpointOptimizer (v4.2.1 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -196,7 +196,10 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Version History (v4.x)
 
-- **v4.2.0 (Current):**
+- **v4.2.1 (Current):**
+  - **Foliage & Shared-Texture Bush Cube Fix:** Fixed `RuntimeLodBuilder` + `UniversalAssetCompiler` turning shared-texture bushes and dense foliage into solid 12-tri green AABB cubes at LOD2; added `TEX_ALPHA_BY_HASH`, 4-point UV alpha checks, foliage hints, and boxy-furniture checks.
+  - **New LOD Controls:** Added `Far Solid Box Proxies (LOD2 Cubes)` (default **OFF**; bumps `.umesh` v1 -> v2 so existing cube caches refresh automatically without re-compressing `.utex` textures), expanded `LOD0/LOD1` sliders to `72/160` tiles, and added `Lock Manual LOD Distances` to stop the governor overriding custom distances.
+- **v4.2.0:**
   - **2D Atlas BC7/BC3 Disk Cache (`AtlasDiskCache`):** Asynchronously caches GPU-compressed 2D atlas mip chains (`ABCC` v1 with 64-sample content fingerprinting + CRC32 + quota pruning) under `%USERPROFILE%\Zomboid\ViewpointOptimizerCache\atlas_bc\`, allowing warm launches to upload pre-compressed textures straight to `GL_TEXTURE_2D`.
   - **Far & Micro-Prop Outline Culling (`OutlineOptimizer` + `pack_cull.comp`):** Suppresses silhouette FBO clears/draws/Gaussian blurs for distant small/non-targeted props while strictly preserving close (<14 tiles), player (`SELF`), and aimed/hovered (`TARGET`) outlines.
   - **MAIN Thread Intra-Frame Spike Pacer (`MainFramePacer`):** Time-slices `ChunkBuilds.buildBudget`, worker-cooked `ChunkBuilds.installCooked` bursts, and `FarWorld.update` within dynamic per-frame budgets to flatten `1% low` FPS hitches without dropping chunks.

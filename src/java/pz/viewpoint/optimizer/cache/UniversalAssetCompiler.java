@@ -68,6 +68,7 @@ public final class UniversalAssetCompiler {
             int lodSampleStride = 0;
             int lodSampleW = 0;
             int lodSampleH = 0;
+            boolean knownAlphaCutout = false;
 
             if (raw.levels() != null && raw.levels().length > 0 && raw.levels()[0] != null) {
                 int origW = raw.artWidth();
@@ -77,6 +78,8 @@ public final class UniversalAssetCompiler {
 
                 byte[] tight = extractTightRgba(pad8Mip0, pad8W, origW, origH);
                 long texHash = UniversalCacheManager.xxh64(tight, 0, tight.length, ((long) origW << 32) ^ origH);
+                knownAlphaCutout = RuntimeLodBuilder.detectTextureHasAlpha(tight, origW, origH);
+                UniversalCacheManager.TEX_ALPHA_BY_HASH.put(texHash, knownAlphaCutout);
                 mip0RefForLod = tight;
                 lodSampleStride = origW;
                 lodSampleW = origW;
@@ -127,6 +130,7 @@ public final class UniversalAssetCompiler {
                     return raw;
                 }
                 UniversalCacheManager.recordTexDedupHit();
+                knownAlphaCutout = Boolean.TRUE.equals(UniversalCacheManager.TEX_ALPHA_BY_HASH.get(meta.texHash));
                 if (!UniversalGpuUploader.isTextureHashResident(meta.texHash)) {
                     DecodedTex dTex = UniversalCacheManager.readTexFile(
                         UniversalCacheManager.texPath(meta.texHash, meta.format, maxTexDim)
@@ -139,17 +143,18 @@ public final class UniversalAssetCompiler {
                 }
             }
 
+            boolean boxProxies = OptimizerConfig.lod2BoxProxiesEnabled;
             RuntimeLodBuilder.Result lod = RuntimeLodBuilder.build(
                 raw.vertices(), raw.indices(),
                 mip0RefForLod, lodSampleStride, lodSampleW, lodSampleH,
-                lodEnabled
+                lodEnabled, objFile.getPath() + "|" + rawArt, knownAlphaCutout, boxProxies
             );
 
             UniversalCacheManager.writeMeshAtomic(
                 meshHash, objFile,
                 mtlPath, mtlSize, mtlMtime,
                 texPaths, texSizes, texMtimes,
-                lodEnabled, lod, meta.texHash, meta.origW, meta.origH
+                lodEnabled, boxProxies, lod, meta.texHash, meta.origW, meta.origH
             );
 
             boolean needTexUpload = !UniversalGpuUploader.isTextureHashResident(meta.texHash) && encodedMips != null;
