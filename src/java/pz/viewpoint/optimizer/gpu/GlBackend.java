@@ -52,7 +52,11 @@ public final class GlBackend {
             || v.contains("ati technologies")
             || v.equals("ati")
             || r.contains("radeon")
-            || r.contains("amd ");
+            || r.contains("amd ")
+            || r.contains("radv")
+            || r.contains("vangogh")
+            || r.contains("custom gpu 0405")
+            || r.contains("custom gpu 0932");
     }
 
     public static boolean isAmdGpu() {

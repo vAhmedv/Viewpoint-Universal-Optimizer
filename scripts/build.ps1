@@ -1,4 +1,4 @@
-# PZViewpointOptimizer v4.2.2 Universal Build Script
+# PZViewpointOptimizer v4.2.3 Universal Build Script
 param(
     [string]$GameDir = "",
     [string]$ZomboidUserDir = "",
@@ -107,7 +107,7 @@ $WorkshopModRoot = "$WorkshopRoot\Contents\mods\PZViewpointOptimizer"
 $WorkshopCommonDir = "$WorkshopModRoot\common"
 $WorkshopV42Dir = "$WorkshopModRoot\42"
 
-Write-Host "=== Building PZViewpointOptimizer v4.2.2 Universal ===" -ForegroundColor Cyan
+Write-Host "=== Building PZViewpointOptimizer v4.2.3 Universal ===" -ForegroundColor Cyan
 
 # 1. Clean classes dir and ensure target directories
 if (Test-Path $ClassesDir) { Remove-Item -Recurse -Force $ClassesDir }
@@ -146,7 +146,7 @@ $manifestFile = "$BuildDir\MANIFEST.MF"
 @"
 Manifest-Version: 1.0
 ZB-Preload: true
-Created-By: PZViewpointOptimizer v4.2.2 Universal Build Script
+Created-By: PZViewpointOptimizer v4.2.3 Universal Build Script
 
 "@ | Set-Content -Path $manifestFile -Encoding ASCII
 
@@ -167,9 +167,9 @@ $modInfoPath = "$OutModCommonDir\mod.info"
 @"
 name=PZViewpointOptimizer
 id=PZViewpointOptimizer
-description=v4.2.2 Universal Project Viewpoint Optimizer: Adaptive SoftHeap peak-RAM control, Zero-Loss GPU Compute Mipmaps + BC7/BC3 Atlas Disk Cache & Floor Compression, 28B ShellArena + KeptShell Disk Cache, Far & Micro-Prop Outline Culling, MAIN Thread Intra-Frame Spike Pacer (1% Low Smoother), 16GB Smart TexSizeCap & Dynamic 224-256M Pool.WALLS, Isometric VP Plus & Cabinet UV/Normal-Safe LOD1, Foliage-Safe LOD2 (no bush cubes/building-exit reset) + Auto-Locking LOD Sliders, CharacterCull ratchet fix, Watchdog Stutter Shield, Auto AMD GPU Guard.
+description=v4.2.3 Universal Project Viewpoint Optimizer: Adaptive SoftHeap peak-RAM control, Zero-Loss GPU Compute Mipmaps + BC7/BC3 Atlas Disk Cache & Floor Compression, 28B ShellArena + KeptShell Disk Cache, Far & Micro-Prop Outline Culling, MAIN Thread Intra-Frame Spike Pacer (1% Low Smoother), 4-Axis Hardware Profiler (SteamOS/ROG Ally/Steam Deck APU & Linux Mesa detection, Terrain Relief Pool.RELIEF >=192M floor, 16GB Smart TexSizeCap, Dynamic 224-256M Pool.WALLS), Isometric VP Plus & Cabinet UV/Normal-Safe LOD1, Foliage-Safe LOD2 + Auto-Locking LOD Sliders, CharacterCull ratchet fix, Auto AMD GPU Guard.
 author=Ahmed
-modversion=4.2.2
+modversion=4.2.3
 poster=poster.png
 versionMin=42.0.0
 require=\ZombieBuddy,\Viewpoint

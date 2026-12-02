@@ -22,26 +22,27 @@ public final class HardwareProfiler {
 
     private static final String[] TIER_NAMES = { "POTATO", "LOW", "BAL", "HIGH", "ULTRA" };
 
-    // Axis 1: memTier (0..4) tables
-    public static final int[] SHELL_POOL_MIB      = { 96,   128,  256,  0,    0    }; // 0 = Viewpoint unlimited
-    public static final int[] FLOOR_POOL_MIB      = { 64,   96,   160,  0,    0    };
-    public static final int[] CORPSE_POOL_MIB     = { 96,   128,  192,  0,    0    };
-    public static final int[] MODEL_MESH_POOL_MIB = { 96,   128,  192,  0,    0    };
+    // Axis 1: memTier (0..4) tables (0 = Viewpoint unlimited; floors >= Viewpoint Potato preset)
+    public static final int MIN_RELIEF_POOL_MIB   = 192;
+    public static final int[] SHELL_POOL_MIB      = { 160,  256,  384,  0,    0    };
+    public static final int[] FLOOR_POOL_MIB      = { 128,  256,  512,  0,    0    };
+    public static final int[] CORPSE_POOL_MIB     = { 128,  192,  256,  0,    0    };
+    public static final int[] MODEL_MESH_POOL_MIB = { 160,  192,  256,  0,    0    };
     public static final int[] STAGING_MB          = { 16,   32,   64,   128,  192  };
     public static final int[] DISK_CACHE_QUOTA_MB = { 384,  512,  1024, 1536, 2048 };
     public static final long[] WATCHDOG_HEAP_MIB  = { 2048, 2600, 3400, 4600, 6144 };
     public static final long[] WATCHDOG_DELTA_MIB = { 768,  1024, 1536, 2304, 3072 };
     public static final long[] WATCHDOG_PHYS_MIB  = { 1500, 2200, 3000, 4000, 5500 };
 
-    // v4.1 Dynamic SoftMaxHeapSize & Off-Heap Viewpoint Pool caps (Axis 1: memTier 0..4)
+    // v4.1+ Dynamic SoftMaxHeapSize & Off-Heap Viewpoint Pool caps (Axis 1: memTier 0..4)
     public static final int[] BOOT_SOFT_HEAP_MIB     = { 2048, 2560, 3072, 4096, 5120 };
     public static final int[] SOFT_HEAP_HEADROOM_MIB = { 512,  640,  768,  1024, 1280 };
     public static final int[] SOFT_HEAP_FLOOR_MIB    = { 2048, 2560, 3072, 3584, 4096 };
     public static final int[] SOFT_HEAP_CEIL_MIB     = { 3584, 4608, 6144, 8192, 10240 };
-    public static final int[] CPU_POOL_MIB           = { 96,   128,  192,  256,  320  };
-    public static final int[] FAR_POOL_MIB           = { 64,   96,   128,  192,  192  };
-    public static final int[] RELIEF_POOL_MIB        = { 64,   96,   128,  192,  192  };
-    public static final int[] TEXPACK_POOL_MIB       = { 96,   128,  192,  256,  256  };
+    public static final int[] CPU_POOL_MIB           = { 128,  192,  256,  384,  512  };
+    public static final int[] FAR_POOL_MIB           = { 96,   128,  192,  256,  320  };
+    public static final int[] RELIEF_POOL_MIB        = { 192,  192,  224,  256,  256  };
+    public static final int[] TEXPACK_POOL_MIB       = { 256,  384,  512,  0,    0    };
 
     // Axis 2: vramTier (0..4) tables (v4.2: raised HIGH/ULTRA WALLS pool to 224-256M)
     public static final int[] PACKS_POOL_MIB      = { 192,  320,  512,  768,  1024 };
@@ -173,21 +174,108 @@ public final class HardwareProfiler {
         return Math.max(TIER_POTATO, Math.min(TIER_ULTRA, tier));
     }
 
+    private static String normalizeGpuName(String gpuName) {
+        if (gpuName == null) return "";
+        return gpuName.toUpperCase(Locale.ROOT)
+            .replace("(R)", "")
+            .replace("(TM)", "")
+            .replaceAll("\\s+", " ")
+            .trim();
+    }
+
     public static boolean detectIntegrated(String gpuName) {
+        String up = normalizeGpuName(gpuName);
+        if (up.isEmpty()) {
+            return false;
+        }
+        if (up.contains("APPLE M1") || up.contains("APPLE M2")
+            || up.contains("APPLE M3") || up.contains("APPLE M4")) {
+            return true;
+        }
+        // Handheld & Linux Mesa RADV / RadeonSI APUs (Steam Deck VanGogh, ROG Ally Z1E/Phoenix, Strix, etc.)
+        if (up.contains("CUSTOM GPU 0405") || up.contains("CUSTOM GPU 0932")
+            || up.contains("VANGOGH") || up.contains("AERITH") || up.contains("SEPHIROTH")
+            || up.contains("JUPITER") || up.contains("GALILEO")) {
+            return true;
+        }
+        boolean hasDiscreteRx = up.matches(".*\\bRX\\s*\\d{3,4}.*");
+        boolean hasDiscreteVega = up.contains("VEGA 56") || up.contains("VEGA 64")
+            || up.contains("VEGA FRONTIER") || up.contains("RADEON VII");
+        boolean amdMesaContext = up.contains("RADEON") || up.contains("RADV")
+            || up.contains("RADEONSI") || up.contains("AMD");
+        if (amdMesaContext && !hasDiscreteRx && !hasDiscreteVega) {
+            if (up.contains("RADEON GRAPHICS") || up.contains("PHOENIX")
+                || up.contains("HAWK_POINT") || up.contains("HAWK POINT")
+                || up.contains("REMBRANDT") || up.contains("CEZANNE")
+                || up.contains("RENOIR") || up.contains("BARCELO")
+                || up.contains("MENDOCINO") || up.contains("Z1 EXTREME")
+                || up.contains("Z1") || up.contains("VEGA")
+                || ((up.contains("RADEONSI") || up.contains("RADV")) && up.contains("STRIX"))
+                || up.matches(".*\\b(660|680|740|760|780|880|890)M\\b.*")
+                || up.matches(".*\\b80[456]0S\\b.*")) {
+                return true;
+            }
+        }
+        // Intel iGPUs, including Core Ultra "Intel Arc Graphics" / "Arc 130V/140V/140T" (distinct from discrete Arc A/B cards)
+        if (up.contains("INTEL")) {
+            boolean discreteArc = up.matches(".*\\bARC\\s*(?:PRO\\s*)?[AB]\\d{3}\\b.*");
+            if (!discreteArc) {
+                return true;
+            }
+        }
         ensureGpuScoreReflection();
-        if (mGpuScoreIntegrated != null && gpuName != null) {
+        if (mGpuScoreIntegrated != null) {
             try {
                 return (boolean) mGpuScoreIntegrated.invoke(null, gpuName);
             } catch (Throwable ignored) {}
         }
-        String up = (gpuName == null) ? "" : gpuName.toUpperCase(Locale.ROOT);
-        boolean intelIgpu = up.contains("INTEL") && !up.contains("ARC");
-        boolean amdApu = up.contains("RADEON") && !up.contains("RX")
-            && (up.contains("GRAPHICS") || up.contains("VEGA") || up.matches(".*\\b\\d{3}M\\b.*"));
-        return intelIgpu || amdApu;
+        return false;
+    }
+
+    private static double lookupExtendedGpuScore(String up) {
+        if (up.isEmpty()) return Double.NaN;
+        // Steam Deck & modern AMD RDNA2/3/3.5 APUs (Windows + Mesa RadeonSI/RADV strings)
+        if (up.contains("8060S")) return 0.95;
+        if (up.contains("8050S")) return 0.75;
+        if (up.contains("8040S")) return 0.55;
+        if (up.contains("890M") || ((up.contains("RADEONSI") || up.contains("RADV")) && up.contains("STRIX"))) return 0.48;
+        if (up.contains("880M")) return 0.44;
+        if (up.contains("780M") || up.contains("PHOENIX") || up.contains("HAWK_POINT")
+            || up.contains("HAWK POINT") || up.contains("CUSTOM GPU 0932") || up.contains("Z1 EXTREME")) {
+            return 0.38;
+        }
+        if (up.contains("680M") || up.contains("REMBRANDT") || up.contains("760M")) return 0.30;
+        if (up.contains("VANGOGH") || up.contains("CUSTOM GPU 0405")
+            || up.contains("AERITH") || up.contains("SEPHIROTH")) {
+            return 0.26;
+        }
+        if (up.contains("660M") || up.contains("740M") || up.contains("Z1")) return 0.22;
+
+        // Intel Core Ultra Arc iGPUs (distinct from discrete Arc A/B series)
+        if (up.contains("INTEL") && up.contains("ARC") && !up.matches(".*\\bARC\\s*(?:PRO\\s*)?[AB]\\d{3}\\b.*")) {
+            if (up.contains("130V")) return 0.30;
+            return 0.38; // Arc 140V / 140T / Arc(TM) Graphics
+        }
+
+        // Apple Silicon GPUs
+        if (up.contains("APPLE M4")) return up.contains("MAX") ? 1.45 : up.contains("PRO") ? 0.90 : 0.48;
+        if (up.contains("APPLE M3")) return up.contains("MAX") ? 1.25 : up.contains("PRO") ? 0.78 : 0.42;
+        if (up.contains("APPLE M2")) return up.contains("MAX") ? 1.00 : up.contains("PRO") ? 0.65 : 0.34;
+        if (up.contains("APPLE M1")) return up.contains("MAX") ? 0.85 : up.contains("PRO") ? 0.55 : 0.28;
+
+        // Discrete GPUs missing from Viewpoint GpuScore tables
+        if (up.contains("GTX 1650 TI")) return up.contains("MAX-Q") ? 0.38 : 0.46;
+        if (up.contains("GTX 1650 MAX-Q")) return 0.35;
+        if (up.contains("RTX 3050 TI")) return (up.contains("LAPTOP") || up.contains("MAX-Q")) ? 0.62 : 0.78;
+        return Double.NaN;
     }
 
     public static double computeRawGpuScore(String gpuName, long vramMiB, boolean integrated) {
+        String up = normalizeGpuName(gpuName);
+        double extended = lookupExtendedGpuScore(up);
+        if (Double.isFinite(extended) && extended > 0.0) {
+            return extended;
+        }
         ensureGpuScoreReflection();
         double score = Double.NaN;
         if (mGpuScoreOf != null && gpuName != null) {
@@ -200,14 +288,14 @@ public final class HardwareProfiler {
         }
         // Clean fallback for unknown/unlisted GPUs
         if (integrated) {
-            return 0.15;
+            return 0.16;
         }
         if (vramMiB >= 14500L) return 1.90;
         if (vramMiB >= 10000L) return 1.45;
         if (vramMiB >= 7500L)  return 1.00;
         if (vramMiB >= 5500L)  return 0.65;
         if (vramMiB >= 3500L)  return 0.40;
-        return 0.25;
+        return 0.28;
     }
 
     /**
@@ -224,6 +312,7 @@ public final class HardwareProfiler {
         int targetFps
     ) {
         String safeName = (gpuName != null && !gpuName.isEmpty()) ? gpuName.replaceAll("/.*", "").trim() : "Unknown";
+        String normName = normalizeGpuName(safeName);
         int w = Math.max(640, screenW);
         int h = Math.max(480, screenH);
         int fps = Math.max(30, targetFps);
@@ -231,12 +320,18 @@ public final class HardwareProfiler {
 
         boolean integrated = detectIntegrated(safeName);
         double rawScore = computeRawGpuScore(safeName, vramMiB, integrated);
+        // Windows drivers often expose modern AMD Ryzen 7040/8040/Z1E iGPUs generically as "AMD Radeon(TM) Graphics".
+        // Avoid scoring 12-16 thread APUs like legacy dual-core iGPUs when exact codename was stripped.
+        if (integrated && rawScore <= 0.16 && normName.contains("RADEON GRAPHICS") && threads >= 12 && ramMiB >= 11_000L) {
+            rawScore = 0.34;
+        }
 
-        // Axis 1: System RAM + JVM Heap + iGPU shared-RAM safety
+        // Axis 1: System Physical RAM + APU unified safety + extreme-low JVM heap guard.
+        // Viewpoint pools are native/off-heap, so stock PZ -Xmx3072m/-Xmx4096m must NOT clamp RAM tiers down to POTATO.
         int memTier;
-        if (ramMiB <= 10_500L || (heapMaxMiB > 0L && heapMaxMiB <= 4_096L) || (integrated && ramMiB <= 16_500L)) {
+        if (ramMiB <= 8_500L) {
             memTier = TIER_POTATO;
-        } else if (ramMiB <= 14_500L || (heapMaxMiB > 0L && heapMaxMiB <= 6_144L)) {
+        } else if (ramMiB <= 12_500L) {
             memTier = TIER_LOW;
         } else if (ramMiB <= 22_500L) {
             memTier = TIER_BALANCED;
@@ -245,14 +340,52 @@ public final class HardwareProfiler {
         } else {
             memTier = TIER_ULTRA;
         }
+        if (integrated) {
+            if (ramMiB <= 10_000L) {
+                memTier = TIER_POTATO;
+            } else if (ramMiB <= 14_000L) {
+                memTier = Math.min(memTier, TIER_LOW);
+            } else if (ramMiB <= 20_500L) {
+                memTier = Math.min(memTier, TIER_BALANCED);
+            }
+        }
+        if (heapMaxMiB > 0L) {
+            if (heapMaxMiB <= 1_900L) {
+                memTier = Math.min(memTier, TIER_POTATO);
+            } else if (heapMaxMiB <= 2_900L) {
+                memTier = Math.min(memTier, TIER_LOW);
+            } else if (heapMaxMiB <= 4_200L) {
+                memTier = Math.min(memTier, TIER_HIGH);
+            }
+        }
 
-        // Axis 2: VRAM tier
+        // Axis 2: VRAM tier (handles unified APUs & unreadable driver VRAM cleanly without false ULTRA/BALANCED assumptions)
         int vramTier;
-        if (integrated || (vramMiB > 0L && vramMiB <= 4_600L)) {
+        if (integrated) {
+            long umaMiB = (vramMiB > 0L && vramMiB <= 8_192L) ? vramMiB : 0L;
+            long unifiedMiB = ramMiB + umaMiB;
+            if (unifiedMiB <= 9_500L) {
+                vramTier = TIER_POTATO;
+            } else if (unifiedMiB <= 20_500L) {
+                vramTier = TIER_LOW;
+            } else {
+                vramTier = TIER_BALANCED;
+            }
+        } else if (vramMiB <= 0L) {
+            if (rawScore >= 1.35 && memTier >= TIER_HIGH) {
+                vramTier = TIER_HIGH;
+            } else if (rawScore >= 0.70 && memTier >= TIER_BALANCED) {
+                vramTier = TIER_BALANCED;
+            } else if (rawScore >= 0.35) {
+                vramTier = TIER_LOW;
+            } else {
+                vramTier = TIER_POTATO;
+            }
+        } else if (vramMiB <= 4_600L) {
             vramTier = TIER_POTATO;
-        } else if (vramMiB > 0L && vramMiB <= 6_600L) {
+        } else if (vramMiB <= 6_600L) {
             vramTier = TIER_LOW;
-        } else if (vramMiB == 0L || vramMiB <= 9_600L) {
+        } else if (vramMiB <= 9_600L) {
             vramTier = TIER_BALANCED;
         } else if (vramMiB <= 14_800L) {
             vramTier = TIER_HIGH;
@@ -298,13 +431,14 @@ public final class HardwareProfiler {
     }
 
     public static HardwareSnapshot probeEarly(int targetFps) {
+        ensureGraphicsMemoryStarted();
         long ramMiB = readTotalPhysicalMemoryMiB();
         long heapMaxMiB = Math.max(1024L, ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getMax() >> 20);
         int threads = Math.max(2, Runtime.getRuntime().availableProcessors());
 
         long vramMiB = 0L;
         String gpuName = "Unknown";
-        Object[] oshi = readOshiBestGpu();
+        Object[] oshi = readOshiGpuForRenderer(null);
         if (oshi != null) {
             gpuName = (String) oshi[0];
             vramMiB = (long) oshi[1];
@@ -324,11 +458,13 @@ public final class HardwareProfiler {
         String gpuName = (!"Unknown".equals(GlBackend.glRenderer)) ? GlBackend.glRenderer : latestSnapshot.gpuName;
         long vramMiB = GlBackend.queryDriverTotalVramMiB();
         if (vramMiB <= 0L) {
-            Object[] oshi = readOshiBestGpu();
+            Object[] oshi = readOshiGpuForRenderer(gpuName);
             if (oshi != null && (long) oshi[1] > 0L) {
                 vramMiB = (long) oshi[1];
-            } else {
+            } else if (latestSnapshot.vramMiB > 0L) {
                 vramMiB = latestSnapshot.vramMiB;
+            } else {
+                vramMiB = GlBackend.queryDriverFreeVramMiB();
             }
         }
         int[] res = readScreenDimensions();
@@ -348,13 +484,45 @@ public final class HardwareProfiler {
         return 16_384L;
     }
 
-    private static Object[] readOshiBestGpu() {
+    private static void ensureGraphicsMemoryStarted() {
+        try {
+            Class<?> gmCls = Class.forName("viewpoint.platform.GraphicsMemory");
+            Method mStart = gmCls.getDeclaredMethod("start");
+            mStart.setAccessible(true);
+            mStart.invoke(null);
+            Method mDone = gmCls.getDeclaredMethod("done");
+            mDone.setAccessible(true);
+            long deadline = System.nanoTime() + 300_000_000L; // max 300ms wait for OSHI adapter scan at boot
+            while (!(boolean) mDone.invoke(null) && System.nanoTime() < deadline) {
+                Thread.sleep(10L);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static Object[] readOshiGpuForRenderer(String preferredRenderer) {
         try {
             Class<?> gmCls = Class.forName("viewpoint.platform.GraphicsMemory");
             Field fCards = gmCls.getDeclaredField("cards");
             fCards.setAccessible(true);
             Object cardsObj = fCards.get(null);
             if (cardsObj instanceof List<?> list && !list.isEmpty()) {
+                long matchedBytes = 0L;
+                String matchedName = null;
+                if (preferredRenderer != null && !preferredRenderer.isEmpty() && !"Unknown".equals(preferredRenderer)) {
+                    try {
+                        Method mMatch = gmCls.getDeclaredMethod("match", String.class, List.class);
+                        mMatch.setAccessible(true);
+                        int matchedMiB = (int) mMatch.invoke(null, preferredRenderer, list);
+                        if (matchedMiB > 0) {
+                            matchedBytes = (long) matchedMiB << 20;
+                            matchedName = preferredRenderer;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                if (matchedBytes > 0L) {
+                    return new Object[] { matchedName, matchedBytes >> 20 };
+                }
+
                 long bestBytes = 0L;
                 String bestName = null;
                 for (Object card : list) {
@@ -364,7 +532,9 @@ public final class HardwareProfiler {
                     mBytes.setAccessible(true);
                     long bytes = (long) mBytes.invoke(card);
                     String name = (String) mName.invoke(card);
-                    if (bytes > bestBytes) {
+                    String up = (name != null) ? name.toUpperCase(Locale.ROOT) : "";
+                    boolean virtualAdapter = up.contains("MICROSOFT BASIC") || up.contains("LLVMPIPE");
+                    if (!virtualAdapter && (bytes > bestBytes || bestName == null)) {
                         bestBytes = bytes;
                         bestName = name;
                     }

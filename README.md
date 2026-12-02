@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.2.2 Universal)
+# PZViewpointOptimizer (v4.2.3 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -196,7 +196,13 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Version History (v4.x)
 
-- **v4.2.2 (Current):**
+- **v4.2.3 (Current):**
+  - **Terrain Relief (`Pool.RELIEF`) & Viewpoint Pool Compatibility Fixes:** Fixed `Pool.RELIEF` getting capped down to `64–96 MiB` on low/APU tiers (which caused `viewpoint.far.Relief` to reject the `~96 MiB` map relief field and deactivate **Terrain relief** in-game). Enforced a `>= 192 MiB` minimum floor (`{ 192, 192, 224, 256, 256 }`) and raised `Pool.TEXTURE_PACKS`, `Pool.FLOORS`, `Pool.SHELL`, `Pool.CORPSES`, `Pool.MODEL_MESHES`, `Pool.CPU`, and `Pool.FAR` to meet Viewpoint's minimums and preserve dynamic `Pool.raise()` headroom for 300+ modlists.
+  - **Upgraded 4-Axis Hardware Profiler (`HardwareProfiler.java`, `GlBackend.java`):**
+    - Fixed stock PZ `-Xmx3072m` / `-Xmx4096m` JVM heaps forcing `16–32 GB` PCs into `TIER_POTATO` (`512px` textures / tiny pools).
+    - Added proper detection and realistic GPU scoring for handheld APUs & Linux Mesa (`radeonsi`, `RADV`, `AMD Custom GPU 0405` / `VANGOGH` Steam Deck, `PHOENIX` / `HAWK_POINT` / `780M` / `890M` ROG Ally / Z1 Extreme, Intel Core Ultra `Arc Graphics` / `140V`, Apple Silicon `M1–M4`, plus `GTX 1650 Ti` / `RTX 3050 Ti`).
+    - Replaced the blanket `integrated -> POTATO` rule on `memTier`/`vramTier` with unified-memory sizing (`12–16 GB` handhelds/APUs now score `TIER_LOW`/`TIER_BALANCED` with crisp `1024px` 3D textures instead of `512px` Potato caps), added OSHI renderer-name matching on multi-GPU laptops plus `GL_ATI_meminfo` fallback, and eliminated the `vramMiB == 0 -> TIER_ULTRA` false classification.
+- **v4.2.2:**
   - **Isometric VP Plus & Furniture/Cabinet UV+Polygon Integrity:** Added isometric view awareness (`!View.enabled`) to `GpuCullDispatcher` (`effLod0 >= 160`, `effLod1 >= 220`, sub-pixel culling off) and `RoomOcclusion` (`shouldAllowRoomOcclusion`), stopped `RuntimeLodBuilder` from clustering furniture `<= 240` tris, added normal-quadrant & `64.0f` UV-island bucketing + representative UV preservation on higher-poly `LOD1`/`LOD2` meshes (bumping `.umesh` v2 -> v3 cleanly), and respected `GL_NEAREST_MIPMAP_LINEAR` on nearest-filtered mipmapped atlases.
   - **Zero-Cube Foliage & Building-Exit LOD Lock Persistence:** Exempted `FLAG_FOLIAGE` / `FLAG_ALPHA_CUTOUT` meshes from coarse `4x4x4` `LOD2` clustering, expanded foliage keyword heuristics, preserved locked LOD distances across game startup and `GL-Ready` probes, and auto-engaged `Lock Manual LOD Distances` whenever custom `LOD0`/`LOD1` sliders are adjusted.
   - **Latent Fixes from Deep Audit:** Fixed `CharacterCpuOptimizer` one-way `ModelCull.range` ratchet bug so character cull range cleanly restores after driving/CPU spikes, fixed cross-pack texture dedup `artKey` refcounting in `UniversalGpuUploader`, and cached `PackLoads.load` / `PackRoots.of` reflection handles in `UniversalHooks`.
@@ -223,7 +229,7 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Türkçe Özet / Kılavuz
 
-**PZViewpointOptimizer (v4.2.0 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
+**PZViewpointOptimizer (v4.2.3 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
 
 - **Kurulum Sırası (Yalnızca Client):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`
 - **Öne Çıkan Özellikler:**

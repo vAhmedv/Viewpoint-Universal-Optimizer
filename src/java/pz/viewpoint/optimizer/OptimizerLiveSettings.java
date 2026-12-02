@@ -300,7 +300,7 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.keepModelsOnLowPreset = lastKeepModelsLowPreset;
             syncFromUi();
 
-            System.out.println("[PZViewpointOptimizer] Registered v4.2.2 Universal settings in Viewpoint Delete window (tab: Optimizer)");
+            System.out.println("[PZViewpointOptimizer] Registered v4.2.3 Universal settings in Viewpoint Delete window (tab: Optimizer)");
         } catch (Throwable t) {
             System.err.println("[PZViewpointOptimizer] Failed registering Viewpoint LiveSettings: " + t);
         }

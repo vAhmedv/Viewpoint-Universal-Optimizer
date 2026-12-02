@@ -324,9 +324,17 @@ public final class OptimizerConfig {
         }
     }
 
+    private static void applyPoolLimitFromMiB(Pool pool, int limitMiB) {
+        if (pool == null) {
+            return;
+        }
+        pool.limit(limitMiB > 0 ? ((long) limitMiB << 20) : Long.MAX_VALUE);
+    }
+
     /**
      * Dynamically scales Viewpoint memory pools along independent Memory & VRAM axes without
-     * clobbering user config files. Raises Pool.WALLS to prevent 64 MiB wall-face pool saturation.
+     * clobbering user config files. Raises Pool.WALLS to prevent 64 MiB wall-face pool saturation,
+     * and enforces a hard safe floor on Pool.RELIEF so Terrain Relief (~96 MiB) never fails to load.
      */
     public static void applyViewpointHardwarePools() {
         try {
@@ -335,20 +343,24 @@ public final class OptimizerConfig {
             applyPoolFloor(Pool.WALLS, getWallPoolCapBytes(), false);
 
             int m = s.memTier;
-            Pool.SHELL.limit(HardwareProfiler.SHELL_POOL_MIB[m] > 0 ? ((long) HardwareProfiler.SHELL_POOL_MIB[m] << 20) : Long.MAX_VALUE);
-            Pool.FLOORS.limit(HardwareProfiler.FLOOR_POOL_MIB[m] > 0 ? ((long) HardwareProfiler.FLOOR_POOL_MIB[m] << 20) : Long.MAX_VALUE);
-            Pool.CORPSES.limit(HardwareProfiler.CORPSE_POOL_MIB[m] > 0 ? ((long) HardwareProfiler.CORPSE_POOL_MIB[m] << 20) : Long.MAX_VALUE);
-            Pool.MODEL_MESHES.limit(HardwareProfiler.MODEL_MESH_POOL_MIB[m] > 0 ? ((long) HardwareProfiler.MODEL_MESH_POOL_MIB[m] << 20) : Long.MAX_VALUE);
-            Pool.CPU.limit((long) HardwareProfiler.CPU_POOL_MIB[m] << 20);
-            Pool.FAR.limit((long) HardwareProfiler.FAR_POOL_MIB[m] << 20);
-            Pool.RELIEF.limit((long) HardwareProfiler.RELIEF_POOL_MIB[m] << 20);
-            Pool.TEXTURE_PACKS.limit((long) HardwareProfiler.TEXPACK_POOL_MIB[m] << 20);
+            applyPoolLimitFromMiB(Pool.SHELL, HardwareProfiler.SHELL_POOL_MIB[m]);
+            applyPoolLimitFromMiB(Pool.FLOORS, HardwareProfiler.FLOOR_POOL_MIB[m]);
+            applyPoolLimitFromMiB(Pool.CORPSES, HardwareProfiler.CORPSE_POOL_MIB[m]);
+            applyPoolLimitFromMiB(Pool.MODEL_MESHES, HardwareProfiler.MODEL_MESH_POOL_MIB[m]);
+            applyPoolLimitFromMiB(Pool.CPU, HardwareProfiler.CPU_POOL_MIB[m]);
+            applyPoolLimitFromMiB(Pool.FAR, HardwareProfiler.FAR_POOL_MIB[m]);
+
+            int reliefMiB = Math.max(HardwareProfiler.MIN_RELIEF_POOL_MIB, HardwareProfiler.RELIEF_POOL_MIB[m]);
+            applyPoolFloor(Pool.RELIEF, (long) reliefMiB << 20, true);
+            applyPoolLimitFromMiB(Pool.TEXTURE_PACKS, HardwareProfiler.TEXPACK_POOL_MIB[m]);
 
             System.out.println(String.format(
-                "[PZViewpointOptimizer] Applied pools [%s]: Pool.PACKS=%dM Pool.WALLS=%dM isoFboDelay=%ds watchdogHeap=%dM",
+                "[PZViewpointOptimizer] Applied pools [%s]: PACKS=%dM WALLS=%dM RELIEF=%dM TEXPACKS=%s isoFboDelay=%ds watchdogHeap=%dM",
                 s.compactAxes(),
                 Pool.PACKS.cap() >> 20,
                 Pool.WALLS.cap() >> 20,
+                Pool.RELIEF.cap() >> 20,
+                HardwareProfiler.TEXPACK_POOL_MIB[m] > 0 ? (Pool.TEXTURE_PACKS.cap() >> 20) + "M" : "unlim",
                 isoFboReleaseDelaySec,
                 watchdogHeapThresholdMiB
             ));
