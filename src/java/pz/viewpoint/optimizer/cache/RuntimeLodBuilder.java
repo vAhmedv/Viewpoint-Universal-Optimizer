@@ -19,9 +19,10 @@ public final class RuntimeLodBuilder {
     public static final int FLAG_FOLIAGE = 8;
 
     private static final String[] FOLIAGE_KEYWORDS = {
-        "bush", "shrub", "hedge", "tree", "leaf", "leaves", "foliage", "plant", "fern",
-        "vine", "weed", "grass", "flower", "flora", "branch", "twig", "vegetation",
-        "sapling", "bough", "canopy", "briar", "bramble", "thicket", "f_bushes"
+        "bush", "shrub", "shrubbery", "hedge", "tree", "leaf", "leaves", "foliage", "plant", "fern",
+        "vine", "ivy", "moss", "weed", "bracken", "grass", "flower", "flora", "greenery", "undergrowth",
+        "branch", "twig", "vegetation", "sapling", "bough", "canopy", "briar", "bramble", "thicket",
+        "pine", "fir", "spruce", "oak", "maple", "birch", "willow", "cypress", "f_bushes"
     };
 
     public static final class Result {
@@ -99,27 +100,30 @@ public final class RuntimeLodBuilder {
             return new Result(bounds, flags, l0Verts, l0Indices, null, null, null, null);
         }
 
-        // LOD1: 8x8x8 boundary + partBits + UV-bucket preserving vertex clustering
-        MeshPair lod1 = buildClusteredLod(l0Verts, l0Indices, bounds, 8.0f, 6.0f, 12, 85);
+        boolean isFoliageOrCutout = (flags & (FLAG_FOLIAGE | FLAG_ALPHA_CUTOUT)) != 0;
+
+        // LOD1: UV- & normal-preserving vertex clustering (leaves <=240-tri furniture/cabinets intact at LOD0)
+        MeshPair lod1 = isFoliageOrCutout
+            ? buildClusteredLod(l0Verts, l0Indices, bounds, 12.0f, 64.0f, 16, 85, 128)
+            : buildClusteredLod(l0Verts, l0Indices, bounds, 10.0f, 64.0f, 16, 85, 240);
         float[] l1V = (lod1 != null) ? lod1.verts : null;
         int[] l1I = (lod1 != null) ? lod1.indices : null;
 
         // LOD2: Solid 12-tri AABB box ONLY when explicitly allowed, never for foliage/alpha/thin/organic shapes
         float[] l2V = null;
         int[] l2I = null;
-        boolean eligibleForBox = allowBoxProxies
-            && (flags & (FLAG_ALPHA_CUTOUT | FLAG_THIN_ARCH | FLAG_FOLIAGE)) == 0;
+        boolean eligibleForBox = allowBoxProxies && !isFoliageOrCutout && (flags & FLAG_THIN_ARCH) == 0;
         int baseTriCount = (l1I != null ? l1I.length : l0Indices.length) / 3;
 
         if (eligibleForBox && baseTriCount > 24 && isBoxySolidMesh(l0Verts, bounds)) {
             MeshPair box = buildSolidLod2Box(l0Verts, l0Indices, bounds, mip0Rgba, mip0StridePx, artW, artH);
             l2V = box.verts;
             l2I = box.indices;
-        } else {
-            // Silhouette-preserving 4x4x4 cluster keeps bushes, foliage, and curved props natural at distance
+        } else if (!isFoliageOrCutout) {
+            // Keep non-foliage coarse LOD gentle & UV-preserving; foliage/cutouts cleanly alias LOD1 to avoid blocky clumps
             float[] srcV = (l1V != null) ? l1V : l0Verts;
             int[] srcI = (l1I != null) ? l1I : l0Indices;
-            MeshPair coarse = buildClusteredLod(srcV, srcI, bounds, 4.0f, 4.0f, 8, 80);
+            MeshPair coarse = buildClusteredLod(srcV, srcI, bounds, 6.0f, 64.0f, 12, 85, 240);
             if (coarse != null) {
                 l2V = coarse.verts;
                 l2I = coarse.indices;
@@ -264,12 +268,21 @@ public final class RuntimeLodBuilder {
         MeshPair(float[] v, int[] i) { this.verts = v; this.indices = i; }
     }
 
+    private record ClusterKey(int gx, int gy, int gz, int ub, int vb, int bmask, int pb, int normBucket) {}
+
+    private static int normalBucket(float nx, float ny, float nz) {
+        int sx = (nx > 0.35f) ? 1 : (nx < -0.35f ? 2 : 0);
+        int sy = (ny > 0.35f) ? 1 : (ny < -0.35f ? 2 : 0);
+        int sz = (nz > 0.35f) ? 1 : (nz < -0.35f ? 2 : 0);
+        return sx + sy * 3 + sz * 9;
+    }
+
     private static MeshPair buildClusteredLod(
         float[] verts, int[] indices, float[] bounds,
-        float grid, float uvScale, int minOutTris, int maxPctOfInput
+        float grid, float uvScale, int minOutTris, int maxPctOfInput, int minInputTris
     ) {
         int triCount = indices.length / 3;
-        if (triCount <= 48) {
+        if (triCount <= Math.max(48, minInputTris)) {
             return null;
         }
 
@@ -282,14 +295,15 @@ public final class RuntimeLodBuilder {
         float eps = 0.015f;
 
         int vCount = verts.length / 9;
-        long[] vKeys = new long[vCount];
-        HashMap<Long, Integer> cellToOutIdx = new HashMap<>(vCount);
+        ClusterKey[] vKeys = new ClusterKey[vCount];
+        HashMap<ClusterKey, Integer> cellToOutIdx = new HashMap<>(vCount);
 
         // Accumulators indexed by cell output index (grown dynamically)
         int cap = Math.max(64, vCount / 2);
         double[] pSum = new double[cap * 3];
         double[] nSum = new double[cap * 3];
-        double[] uvSum = new double[cap * 2];
+        float[] repU = new float[cap];
+        float[] repV = new float[cap];
         int[] cnt = new int[cap];
         int[] partBitsArr = new int[cap];
         int uniqueCells = 0;
@@ -297,11 +311,11 @@ public final class RuntimeLodBuilder {
         for (int vi = 0; vi < vCount; vi++) {
             int o = vi * 9;
             float x = verts[o], y = verts[o + 1], z = verts[o + 2];
-            int gx = clampSigned(((int) Math.floor((x - minX) * invX)), 0, 31);
-            int gy = clampSigned(((int) Math.floor((y - minY) * invY)), 0, 31);
-            int gz = clampSigned(((int) Math.floor((z - minZ) * invZ)), 0, 31);
-            int ub = clampSigned(((int) Math.floor(verts[o + 6] * uvScale)), -64, 63) & 0x7F;
-            int vb = clampSigned(((int) Math.floor(verts[o + 7] * uvScale)), -64, 63) & 0x7F;
+            int gx = clampSigned(((int) Math.floor((x - minX) * invX)), 0, 63);
+            int gy = clampSigned(((int) Math.floor((y - minY) * invY)), 0, 63);
+            int gz = clampSigned(((int) Math.floor((z - minZ) * invZ)), 0, 63);
+            int ub = clampSigned(((int) Math.floor(verts[o + 6] * uvScale)), -2048, 2048);
+            int vb = clampSigned(((int) Math.floor(verts[o + 7] * uvScale)), -2048, 2048);
 
             int bmask = (Math.abs(x - minX) < eps ? 1 : 0)
                 | (Math.abs(x - maxX) < eps ? 2 : 0)
@@ -311,13 +325,8 @@ public final class RuntimeLodBuilder {
                 | (Math.abs(z - maxZ) < eps ? 32 : 0);
 
             int pb = Float.floatToRawIntBits(verts[o + 8]) & 0xFF;
-            long key = ((long) gx)
-                | ((long) gy << 5)
-                | ((long) gz << 10)
-                | ((long) ub << 15)
-                | ((long) vb << 22)
-                | ((long) bmask << 29)
-                | ((long) pb << 35);
+            int nb = normalBucket(verts[o + 3], verts[o + 4], verts[o + 5]);
+            ClusterKey key = new ClusterKey(gx, gy, gz, ub, vb, bmask, pb, nb);
             vKeys[vi] = key;
 
             Integer cellIdxObj = cellToOutIdx.get(key);
@@ -328,12 +337,15 @@ public final class RuntimeLodBuilder {
                     int newCap = cnt.length * 2;
                     pSum = Arrays.copyOf(pSum, newCap * 3);
                     nSum = Arrays.copyOf(nSum, newCap * 3);
-                    uvSum = Arrays.copyOf(uvSum, newCap * 2);
+                    repU = Arrays.copyOf(repU, newCap);
+                    repV = Arrays.copyOf(repV, newCap);
                     cnt = Arrays.copyOf(cnt, newCap);
                     partBitsArr = Arrays.copyOf(partBitsArr, newCap);
                 }
                 cellToOutIdx.put(key, cIdx);
                 partBitsArr[cIdx] = pb;
+                repU[cIdx] = verts[o + 6];
+                repV[cIdx] = verts[o + 7];
             } else {
                 cIdx = cellIdxObj;
             }
@@ -344,8 +356,6 @@ public final class RuntimeLodBuilder {
             nSum[cIdx * 3]     += verts[o + 3];
             nSum[cIdx * 3 + 1] += verts[o + 4];
             nSum[cIdx * 3 + 2] += verts[o + 5];
-            uvSum[cIdx * 2]     += verts[o + 6];
-            uvSum[cIdx * 2 + 1] += verts[o + 7];
             cnt[cIdx]++;
         }
 
@@ -387,8 +397,8 @@ public final class RuntimeLodBuilder {
                 outVerts[vo + 4] = 1.0f;
                 outVerts[vo + 5] = 0.0f;
             }
-            outVerts[vo + 6] = (float) (uvSum[c * 2] * invC);
-            outVerts[vo + 7] = (float) (uvSum[c * 2 + 1] * invC);
+            outVerts[vo + 6] = repU[c];
+            outVerts[vo + 7] = repV[c];
             outVerts[vo + 8] = Float.intBitsToFloat(partBitsArr[c]);
         }
 

@@ -36,7 +36,7 @@ public final class UniversalCacheManager {
     public static final int MAGIC_UMSH = 0x48534D55; // "UMSH" LE
     public static final int MAGIC_UTEX = 0x58455455; // "UTEX" LE
     public static final int FORMAT_VERSION = 1;
-    public static final int MESH_FORMAT_VERSION = 2; // v4.2.1: invalidates legacy cube-box LOD2 caches cleanly
+    public static final int MESH_FORMAT_VERSION = 3; // v4.2.2: invalidates coarse foliage LOD2 & legacy furniture UV clusters
 
     private static volatile Path cacheRoot = Path.of(
         System.getProperty("user.home", "."),

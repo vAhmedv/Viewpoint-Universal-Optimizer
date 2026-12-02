@@ -1,6 +1,6 @@
 version=1
-title=PZViewpointOptimizer (v4.2.1 Universal)
-description=[h1]PZViewpointOptimizer (v4.2.1 Universal)[/h1]
+title=PZViewpointOptimizer (v4.2.2 Universal)
+description=[h1]PZViewpointOptimizer (v4.2.2 Universal)[/h1]
 description=A universal, client-side [b]VRAM, Peak-RAM, and CPU optimization layer[/b] for [b]Project Zomboid Build 42 + Project Viewpoint[/b].
 description=Accelerates all Viewpoint 3D model packs cleanly at runtime with near-zero visual loss, hardware-aware safety guards, and [b]zero bundled third-party assets[/b].
 description=
@@ -23,7 +23,8 @@ description=[/list]
 description=
 description=[h2]What's New[/h2]
 description=[list]
-description=[*][b]v4.2.1 (Latest):[/b] Fixed a bug where bushes & shared-texture plants could turn into solid green cubes at far LOD2 distances; [b]Far Solid Box Proxies[/b] are now OFF by default (foliage always stays excluded, and legacy cached [code].umesh[/code] files auto-refresh cleanly without re-compressing textures). Expanded LOD0/LOD1 sliders up to [code]72/160[/code] tiles and added [b]Lock Manual LOD Distances[/b]. Fixed Governor/DRS target FPS clamping to 30 when Viewpoint [code]game=uncapped[/code], plus added OpenGL 4.4/4.2 fallbacks and weak texture tracking for long sessions.
+description=[*][b]v4.2.2 (Latest):[/b] Fixed cabinet/furniture polygon & pixel distortion in [b]Isometric VP Plus[/b] (isometric mode now forces full-detail LOD0 distances & safe room occlusion, skips LOD1 simplification on <=240-tri cabinets, and preserves sharp UV islands + normal faces in [code]RuntimeLodBuilder[/code]; [code].umesh[/code] v3 auto-refreshes cleanly). Also prevented bushes/foliage from dropping into coarse LOD2 clusters when entering/exiting buildings, auto-locked manual LOD distance sliders when raised, respected nearest-mipmap atlas filtering, and fixed character cull range recovery after driving.
+description=[*][b]v4.2.1:[/b] Fixed a bug where bushes & shared-texture plants could turn into solid green cubes at far LOD2 distances; [b]Far Solid Box Proxies[/b] are now OFF by default (foliage always stays excluded, and legacy cached [code].umesh[/code] files auto-refresh cleanly without re-compressing textures). Expanded LOD0/LOD1 sliders up to [code]72/160[/code] tiles and added [b]Lock Manual LOD Distances[/b]. Fixed Governor/DRS target FPS clamping to 30 when Viewpoint [code]game=uncapped[/code], plus added OpenGL 4.4/4.2 fallbacks and weak texture tracking for long sessions.
 description=[*][b]v4.2.0:[/b] Added async local BC7/BC3 2D atlas disk cache ([code]Zomboid/ViewpointOptimizerCache/atlas_bc[/code] with CRC32 checks); far & micro-prop outline culling; [code]MainFramePacer[/code] per-frame chunk/cooked time-slicing for smoother 1% low FPS; RAM-aware 1024px 3D [code]TexSizeCap[/code] for 16 GB RAM systems; dynamic [code]Pool.WALLS[/code] scaling up to 224–256 MB.
 description=[*][b]v4.1.4:[/b] Fixed [code]KeptShell[/code] / [code]ShellCache[/code] compatibility with 28-byte quantized shell vertices (eliminates disk cache [code]length 512[/code] errors); guarded [code]Pool.PACKS[/code] against negative caps; moved telemetry logging to a non-blocking async writer with mod/session rollups.
 description=[*][b]v4.1.3 & v4.1.1:[/b] Pure Java-native fallback when joining saves/MP without Lua reload; low-reclaim Watchdog GC backoff; 3-phase Adaptive SoftHeap; GL 4.3 Premul + Max-Alpha mipmaps; distant zombie pose thinning; Auto AMD GPU guard; Preset-page quick 3D controls & live per-pack manager.
@@ -42,7 +43,7 @@ description=
 description=[hr][/hr]
 description=
 description=[h2]Türkçe Açıklama[/h2]
-description=[b]PZViewpointOptimizer (v4.2.1 Universal)[/b], [b]Project Zomboid Build 42 + Project Viewpoint[/b] için görüntü kalitesini bozmadan VRAM, RAM ve CPU kullanımını düşüren, sıfır üçüncü parti asset içeren açık kaynaklı bir performans katmanıdır.
+description=[b]PZViewpointOptimizer (v4.2.2 Universal)[/b], [b]Project Zomboid Build 42 + Project Viewpoint[/b] için görüntü kalitesini bozmadan VRAM, RAM ve CPU kullanımını düşüren, sıfır üçüncü parti asset içeren açık kaynaklı bir performans katmanıdır.
 description=[list]
 description=[*][b]GPU Mipmap, BC7/BC3 Sıkıştırma & Disk Önbelleği:[/b] 2D sprite atlaslarını ve 3D zemin katmanlarını OpenGL 4.3 Compute ile sıkıştırıp VRAM kullanımını ~3.5–4 kat azaltır (ince çit ve yaprakların uzakta kaybolmaması için Max-Alpha korumalıdır). Sıkıştırılan atlasları diske kaydederek sonraki açılışları hızlandırır.
 description=[*][b]Akıllı RAM & GC Kontrolü:[/b] Açılış, dünya yüklemesi ve oyun sırasında Java heap sınırını ([code]SoftMaxHeapSize[/code]) donanımınıza göre otomatik ayarlar; savaş ve araç sürüşü sırasında takılma yapmaması için gereksiz GC duraklatmalarını erteler.

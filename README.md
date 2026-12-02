@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.2.1 Universal)
+# PZViewpointOptimizer (v4.2.2 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -196,7 +196,11 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Version History (v4.x)
 
-- **v4.2.1 (Current):**
+- **v4.2.2 (Current):**
+  - **Isometric VP Plus & Furniture/Cabinet UV+Polygon Integrity:** Added isometric view awareness (`!View.enabled`) to `GpuCullDispatcher` (`effLod0 >= 160`, `effLod1 >= 220`, sub-pixel culling off) and `RoomOcclusion` (`shouldAllowRoomOcclusion`), stopped `RuntimeLodBuilder` from clustering furniture `<= 240` tris, added normal-quadrant & `64.0f` UV-island bucketing + representative UV preservation on higher-poly `LOD1`/`LOD2` meshes (bumping `.umesh` v2 -> v3 cleanly), and respected `GL_NEAREST_MIPMAP_LINEAR` on nearest-filtered mipmapped atlases.
+  - **Zero-Cube Foliage & Building-Exit LOD Lock Persistence:** Exempted `FLAG_FOLIAGE` / `FLAG_ALPHA_CUTOUT` meshes from coarse `4x4x4` `LOD2` clustering, expanded foliage keyword heuristics, preserved locked LOD distances across game startup and `GL-Ready` probes, and auto-engaged `Lock Manual LOD Distances` whenever custom `LOD0`/`LOD1` sliders are adjusted.
+  - **Latent Fixes from Deep Audit:** Fixed `CharacterCpuOptimizer` one-way `ModelCull.range` ratchet bug so character cull range cleanly restores after driving/CPU spikes, fixed cross-pack texture dedup `artKey` refcounting in `UniversalGpuUploader`, and cached `PackLoads.load` / `PackRoots.of` reflection handles in `UniversalHooks`.
+- **v4.2.1:**
   - **Foliage & Shared-Texture Bush Cube Fix:** Fixed `RuntimeLodBuilder` + `UniversalAssetCompiler` turning shared-texture bushes and dense foliage into solid 12-tri green AABB cubes at LOD2; added `TEX_ALPHA_BY_HASH`, 4-point UV alpha checks, foliage hints, and boxy-furniture checks.
   - **New LOD Controls:** Added `Far Solid Box Proxies (LOD2 Cubes)` (default **OFF**; bumps `.umesh` v1 -> v2 so existing cube caches refresh automatically without re-compressing `.utex` textures), expanded `LOD0/LOD1` sliders to `72/160` tiles, and added `Lock Manual LOD Distances` to stop the governor overriding custom distances.
 - **v4.2.0:**

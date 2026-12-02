@@ -213,7 +213,7 @@ public final class AtlasTextureCompressor {
             boolean magNearest = (flags & 2) != 0;
             boolean hasMips = (flags & 64) != 0;
             int magFilter = magNearest ? GL11.GL_NEAREST : GL11.GL_LINEAR;
-            int minFilter = hasMips ? GL11.GL_LINEAR_MIPMAP_LINEAR : (filterNearest ? GL11.GL_NEAREST : GL11.GL_LINEAR);
+            int minFilter = resolveMinFilter(hasMips, filterNearest);
 
             int mipCount = 1;
             ByteBuffer[] extraMips = null;
@@ -339,6 +339,13 @@ public final class AtlasTextureCompressor {
                 try { GL13.glActiveTexture(prevActive); } catch (Throwable ignored) {}
             }
         }
+    }
+
+    public static int resolveMinFilter(boolean hasMips, boolean filterNearest) {
+        if (hasMips) {
+            return filterNearest ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_LINEAR_MIPMAP_LINEAR;
+        }
+        return filterNearest ? GL11.GL_NEAREST : GL11.GL_LINEAR;
     }
 
     static void configureGlTextureParams(int texId, int minFilter, int magFilter, int flags, int mipCount) {

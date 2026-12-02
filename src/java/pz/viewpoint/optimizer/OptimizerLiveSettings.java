@@ -283,6 +283,13 @@ public final class OptimizerLiveSettings {
             int savedMode = sProfileMode.get();
             lastProfileMode = savedMode;
             OptimizerConfig.targetFps = Math.max(30, sTargetFps.getInt());
+            OptimizerConfig.lockLodDistances = (sLockLodDistances != null) && sLockLodDistances.get();
+            if (OptimizerConfig.lockLodDistances) {
+                float savedLod0 = sLod0Distance.get();
+                float savedLod1 = sLod1Distance.get();
+                OptimizerConfig.baseLod0Distance = OptimizerConfig.targetLod0Distance = OptimizerConfig.lod0Distance = savedLod0;
+                OptimizerConfig.baseLod1Distance = OptimizerConfig.targetLod1Distance = OptimizerConfig.lod1Distance = OptimizerConfig.lodDistance = savedLod1;
+            }
             if (savedMode != OptimizerConfig.selectedProfileMode) {
                 OptimizerConfig.setProfileMode(savedMode);
             }
@@ -293,7 +300,7 @@ public final class OptimizerLiveSettings {
             OptimizerConfig.keepModelsOnLowPreset = lastKeepModelsLowPreset;
             syncFromUi();
 
-            System.out.println("[PZViewpointOptimizer] Registered v4.2.1 Universal settings in Viewpoint Delete window (tab: Optimizer)");
+            System.out.println("[PZViewpointOptimizer] Registered v4.2.2 Universal settings in Viewpoint Delete window (tab: Optimizer)");
         } catch (Throwable t) {
             System.err.println("[PZViewpointOptimizer] Failed registering Viewpoint LiveSettings: " + t);
         }
@@ -310,8 +317,10 @@ public final class OptimizerLiveSettings {
         try {
             updateProfileDescription();
             sMinPackRing.set((float) OptimizerConfig.baseMinPackRing);
-            sLod0Distance.set(OptimizerConfig.baseLod0Distance);
-            sLod1Distance.set(OptimizerConfig.baseLod1Distance);
+            if (!OptimizerConfig.lockLodDistances) {
+                sLod0Distance.set(OptimizerConfig.baseLod0Distance);
+                sLod1Distance.set(OptimizerConfig.baseLod1Distance);
+            }
             sShadowMaxDistance.set(OptimizerConfig.baseShadowMaxDistance);
             sShadowMinPropSize.set(OptimizerConfig.baseShadowMinPropSize);
             sDiskCacheQuota.set((float) OptimizerConfig.diskCacheQuotaMiB);
@@ -450,6 +459,10 @@ public final class OptimizerLiveSettings {
             int uiMode = sProfileMode.get();
             if (uiMode != lastProfileMode) {
                 lastProfileMode = uiMode;
+                OptimizerConfig.lockLodDistances = false;
+                if (sLockLodDistances != null && sLockLodDistances.get()) {
+                    sLockLodDistances.set(false);
+                }
                 OptimizerConfig.setProfileMode(uiMode);
                 pushProfileBaselineToSliders();
                 return;
@@ -468,6 +481,10 @@ public final class OptimizerLiveSettings {
                 OptimizerConfig.baseLod0Distance = uiLod0;
                 OptimizerConfig.targetLod0Distance = uiLod0;
                 OptimizerConfig.lod0Distance = uiLod0;
+                if (sLockLodDistances != null && !sLockLodDistances.get()) {
+                    sLockLodDistances.set(true);
+                    OptimizerConfig.lockLodDistances = true;
+                }
             }
 
             float uiLod1 = sLod1Distance.get();
@@ -477,6 +494,10 @@ public final class OptimizerLiveSettings {
                 OptimizerConfig.targetLod1Distance = uiLod1;
                 OptimizerConfig.lod1Distance = uiLod1;
                 OptimizerConfig.lodDistance = uiLod1;
+                if (sLockLodDistances != null && !sLockLodDistances.get()) {
+                    sLockLodDistances.set(true);
+                    OptimizerConfig.lockLodDistances = true;
+                }
             }
 
             float uiShadow = sShadowMaxDistance.get();

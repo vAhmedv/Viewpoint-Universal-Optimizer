@@ -60,6 +60,8 @@ public final class UniversalHooks {
     private static volatile boolean packLoadsRefReady = false;
     private static ThreadPoolExecutor packLoadsWorker;
     private static java.util.ArrayDeque<?> packLoadsAsked;
+    private static Method mPackLoadsLoad;
+    private static Method mPackRootsOf;
 
     public static void ensureInitialized() {
         if (initialized) {
@@ -128,6 +130,13 @@ public final class UniversalHooks {
         Field fA = PackLoads.class.getDeclaredField("asked");
         fA.setAccessible(true);
         packLoadsAsked = (java.util.ArrayDeque<?>) fA.get(null);
+        Method mLoad = PackLoads.class.getDeclaredMethod("load", File.class, Path.class);
+        mLoad.setAccessible(true);
+        mPackLoadsLoad = mLoad;
+        Class<?> rootsCls = Class.forName("viewpoint.packs.PackRoots");
+        Method mOf = rootsCls.getDeclaredMethod("of", File.class);
+        mOf.setAccessible(true);
+        mPackRootsOf = mOf;
         packLoadsRefReady = true;
     }
 
@@ -162,13 +171,8 @@ public final class UniversalHooks {
                     reading++;
                     packLoadsWorker.execute(() -> {
                         try {
-                            Method mLoad = PackLoads.class.getDeclaredMethod("load", File.class, Path.class);
-                            mLoad.setAccessible(true);
-                            Class<?> rootsCls = Class.forName("viewpoint.packs.PackRoots");
-                            Method mOf = rootsCls.getDeclaredMethod("of", File.class);
-                            mOf.setAccessible(true);
-                            Path root = (Path) mOf.invoke(null, m.obj);
-                            PackData d = (PackData) mLoad.invoke(null, m.obj, root);
+                            Path root = (Path) mPackRootsOf.invoke(null, m.obj);
+                            PackData d = (PackData) mPackLoadsLoad.invoke(null, m.obj, root);
                             m.read(d);
                         } catch (Throwable ex) {
                             m.failed();

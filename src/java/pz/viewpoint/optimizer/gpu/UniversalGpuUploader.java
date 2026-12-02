@@ -92,7 +92,9 @@ public final class UniversalGpuUploader {
     private static final HashMap<Long, ResidentTexSlot> RESIDENT_TEX_BY_HASH = new HashMap<>(2048);
     private static final Set<Long> RESIDENT_TEX_HASHES = ConcurrentHashMap.newKeySet();
     private static final Set<String> RESIDENT_ART_KEYS = ConcurrentHashMap.newKeySet();
+    private static final HashMap<String, Integer> ART_KEY_REFS = new HashMap<>(2048);
     private static final HashMap<Integer, Long> MODEL_TO_TEX_HASH = new HashMap<>(4096);
+    private static final HashMap<Integer, String> MODEL_TO_ART_KEY = new HashMap<>(4096);
     private static final HashMap<Integer, Integer> MODEL_TO_ARENA_SPAN_V = new HashMap<>(4096);
 
     // Track format per PackArt page index (0=unallocated/vanillaRGBA8, FMT_BC7, FMT_BC3, FMT_RGBA8)
@@ -510,6 +512,13 @@ public final class UniversalGpuUploader {
                 existing.refCount++;
                 totalTexDedupHits++;
                 MODEL_TO_TEX_HASH.put(model.index, staged.texHash);
+                MODEL_TO_ART_KEY.put(model.index, artKey);
+                ART_KEY_REFS.merge(artKey, 1, Integer::sum);
+                RESIDENT_ART_KEYS.add(artKey);
+                try {
+                    Set<String> onGpu = (Set<String>) fArtOnGpu.get(null);
+                    onGpu.add(artKey);
+                } catch (Throwable ignored) {}
                 applyModelArtFields(model, artKey, existing);
                 UniversalStagingCache.releaseKey(artKey);
                 return true;
@@ -622,7 +631,9 @@ public final class UniversalGpuUploader {
             RESIDENT_TEX_BY_HASH.put(staged.texHash, slot);
             RESIDENT_TEX_HASHES.add(staged.texHash);
             RESIDENT_ART_KEYS.add(artKey);
+            ART_KEY_REFS.merge(artKey, 1, Integer::sum);
             MODEL_TO_TEX_HASH.put(model.index, staged.texHash);
+            MODEL_TO_ART_KEY.put(model.index, artKey);
 
             Set<String> onGpu = (Set<String>) fArtOnGpu.get(null);
             onGpu.add(artKey);
@@ -716,6 +727,7 @@ public final class UniversalGpuUploader {
     @SuppressWarnings("unchecked")
     public static boolean freeArt(PackModel model) {
         Long texHash = MODEL_TO_TEX_HASH.remove(model.index);
+        String mappedArtKey = MODEL_TO_ART_KEY.remove(model.index);
         if (texHash == null) {
             try {
                 ensureReflection();
@@ -727,14 +739,27 @@ public final class UniversalGpuUploader {
         }
         try {
             ensureReflection();
+            if (mappedArtKey != null) {
+                Integer prevCnt = ART_KEY_REFS.get(mappedArtKey);
+                if (prevCnt == null || prevCnt <= 1) {
+                    ART_KEY_REFS.remove(mappedArtKey);
+                    RESIDENT_ART_KEYS.remove(mappedArtKey);
+                    Set<String> onGpu = (Set<String>) fArtOnGpu.get(null);
+                    onGpu.remove(mappedArtKey);
+                } else {
+                    ART_KEY_REFS.put(mappedArtKey, prevCnt - 1);
+                }
+            }
             ResidentTexSlot slot = RESIDENT_TEX_BY_HASH.get(texHash);
             if (slot != null && --slot.refCount <= 0) {
                 RESIDENT_TEX_BY_HASH.remove(texHash);
                 RESIDENT_TEX_HASHES.remove(texHash);
-                RESIDENT_ART_KEYS.remove(slot.registeredArtKey);
-
-                Set<String> onGpu = (Set<String>) fArtOnGpu.get(null);
-                onGpu.remove(slot.registeredArtKey);
+                if (ART_KEY_REFS.getOrDefault(slot.registeredArtKey, 0) <= 0) {
+                    ART_KEY_REFS.remove(slot.registeredArtKey);
+                    RESIDENT_ART_KEYS.remove(slot.registeredArtKey);
+                    Set<String> onGpu = (Set<String>) fArtOnGpu.get(null);
+                    onGpu.remove(slot.registeredArtKey);
+                }
 
                 mPoolSharesAdd.invoke(fArtOwned.get(null), model.owner, -slot.vramBytes);
                 if (residentTexCount > 0) residentTexCount--;

@@ -23,6 +23,7 @@ import pz.viewpoint.optimizer.FrameTimeTelemetry;
 import pz.viewpoint.optimizer.OptimizerConfig;
 import pz.viewpoint.optimizer.UniversalHooks;
 import pz.viewpoint.optimizer.hw.BottleneckGovernor;
+import viewpoint.core.View;
 import viewpoint.platform.GlProgram;
 
 /**
@@ -136,6 +137,26 @@ public final class GpuCullDispatcher {
         return getProgramPassKind(progObj) == PASS_OUTLINE;
     }
 
+    public static float resolveEffectiveLod0(float configuredLod0, boolean vpFirstPersonEnabled) {
+        return vpFirstPersonEnabled ? configuredLod0 : Math.max(configuredLod0, 160.0f);
+    }
+
+    public static float resolveEffectiveLod1(float configuredLod1, boolean vpFirstPersonEnabled) {
+        return vpFirstPersonEnabled ? configuredLod1 : Math.max(configuredLod1, 220.0f);
+    }
+
+    public static float resolveEffectiveSubPixelRatio(boolean subPixelEnabled, float configuredRatio, boolean vpFirstPersonEnabled) {
+        return (subPixelEnabled && vpFirstPersonEnabled) ? configuredRatio : 0.0f;
+    }
+
+    private static boolean isViewFirstPersonEnabled() {
+        try {
+            return View.enabled;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     public static void onMultiDraw(GlProgram program, int runsBuf, long runsByteOffset, long cmdsByteOffset, boolean isShadowPass) {
         onMultiDraw(program, runsBuf, runsByteOffset, cmdsByteOffset, isShadowPass, false);
     }
@@ -208,9 +229,10 @@ public final class GpuCullDispatcher {
             } else {
                 GL20.glUniform1i(uHasFrustumLoc, 0);
             }
+            boolean vpFirstPerson = isViewFirstPersonEnabled();
             GL20.glUniform3f(uEyeLoc, CAMERA_EYE[0], CAMERA_EYE[1], CAMERA_EYE[2]);
-            GL20.glUniform1f(uLod0DistLoc, OptimizerConfig.lod0Distance);
-            GL20.glUniform1f(uLod1DistLoc, OptimizerConfig.lod1Distance);
+            GL20.glUniform1f(uLod0DistLoc, resolveEffectiveLod0(OptimizerConfig.lod0Distance, vpFirstPerson));
+            GL20.glUniform1f(uLod1DistLoc, resolveEffectiveLod1(OptimizerConfig.lod1Distance, vpFirstPerson));
             GL20.glUniform1i(uIsShadowPassLoc, isShadowPass ? 1 : 0);
             GL20.glUniform1i(uShadowCullEnabledLoc, OptimizerConfig.shadowCullingEnabled ? 1 : 0);
             GL20.glUniform1f(uShadowMinSizeLoc, OptimizerConfig.shadowMinPropSize);
@@ -218,7 +240,7 @@ public final class GpuCullDispatcher {
             GL20.glUniform1i(uIsOutlinePassLoc, (isOutlinePass || getProgramPassKind(program) == PASS_OUTLINE) ? 1 : 0);
             GL20.glUniform1f(
                 uSubPixelCullRatioLoc,
-                OptimizerConfig.subPixelCullingEnabled ? OptimizerConfig.subPixelCullRatio : 0.0f
+                resolveEffectiveSubPixelRatio(OptimizerConfig.subPixelCullingEnabled, OptimizerConfig.subPixelCullRatio, vpFirstPerson)
             );
 
             int groups = (totalCommands + 63) / 64;

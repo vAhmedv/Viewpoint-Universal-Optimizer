@@ -27,6 +27,8 @@ public final class CharacterCpuOptimizer {
     private static boolean hasPlayerPos = false;
     private static float smoothedSpeed = 0.0f;
     private static float appliedCullRange = 80.0f;
+    private static float userBaseCullRange = -1.0f;
+    private static float lastWrittenCullRange = -1.0f;
 
     private static final AtomicLong posesThinned = new AtomicLong();
 
@@ -112,6 +114,53 @@ public final class CharacterCpuOptimizer {
         return bucket != 0;
     }
 
+    public static synchronized void resetCullRangeTrackingForTest() {
+        userBaseCullRange = -1.0f;
+        lastWrittenCullRange = -1.0f;
+        appliedCullRange = 80.0f;
+    }
+
+    /**
+     * Pure-testable ratchet-safe ModelCull.range step: captures external baseline edits, applies
+     * adaptive narrowing during speed/CPU spikes, and cleanly restores back to userBaseCullRange.
+     */
+    public static float stepAdaptiveCullRangeValue(
+        float currentFieldRange,
+        float speedTilesPerSec,
+        float rcpuScale,
+        int mainThrottle,
+        boolean speedEnabled
+    ) {
+        if (currentFieldRange <= 0.0f) {
+            return currentFieldRange;
+        }
+        if (userBaseCullRange <= 0.0f
+            || (lastWrittenCullRange > 0.0f && Math.abs(currentFieldRange - lastWrittenCullRange) > 0.05f)) {
+            userBaseCullRange = currentFieldRange;
+            appliedCullRange = currentFieldRange;
+        }
+
+        boolean idleAndEnabled = !speedEnabled && mainThrottle == 0 && rcpuScale >= 0.75f;
+        float target = idleAndEnabled
+            ? userBaseCullRange
+            : computeTargetCullRange(userBaseCullRange, speedTilesPerSec, rcpuScale, mainThrottle, speedEnabled);
+
+        if (appliedCullRange <= 0.0f || appliedCullRange > userBaseCullRange) {
+            appliedCullRange = userBaseCullRange;
+        }
+        if (idleAndEnabled) {
+            appliedCullRange = userBaseCullRange;
+        } else {
+            appliedCullRange = appliedCullRange + (target - appliedCullRange) * 0.15f;
+        }
+        if (Math.abs(appliedCullRange - currentFieldRange) >= 0.25f
+            || (idleAndEnabled && Math.abs(currentFieldRange - userBaseCullRange) >= 0.05f)) {
+            lastWrittenCullRange = appliedCullRange;
+            return appliedCullRange;
+        }
+        return currentFieldRange;
+    }
+
     public static void onCharacterFrameBegin(long simNanos) {
         frameCounter++;
         ensureReflection();
@@ -119,27 +168,17 @@ public final class CharacterCpuOptimizer {
             return;
         }
         try {
-            float baseRange = fModelCullRange.getFloat(null);
+            float currentField = fModelCullRange.getFloat(null);
             updatePlayerSpeed(simNanos);
-            if (!OptimizerConfig.speedCharCullEnabled && BottleneckGovernor.getMainThrottleLevel() == 0 && BottleneckGovernor.getRcpuScale() >= 0.75f) {
-                appliedCullRange = baseRange;
-                return;
-            }
-            float target = computeTargetCullRange(
-                baseRange,
+            float nextVal = stepAdaptiveCullRangeValue(
+                currentField,
                 smoothedSpeed,
                 BottleneckGovernor.getRcpuScale(),
                 BottleneckGovernor.getMainThrottleLevel(),
                 OptimizerConfig.speedCharCullEnabled
             );
-            if (appliedCullRange <= 0.0f || appliedCullRange > baseRange) {
-                appliedCullRange = baseRange;
-            }
-            appliedCullRange = appliedCullRange + (target - appliedCullRange) * 0.15f;
-            if (Math.abs(appliedCullRange - baseRange) >= 0.25f) {
-                fModelCullRange.setFloat(null, appliedCullRange);
-            } else {
-                appliedCullRange = baseRange;
+            if (Math.abs(nextVal - currentField) >= 0.05f) {
+                fModelCullRange.setFloat(null, nextVal);
             }
         } catch (Throwable ignored) {}
     }

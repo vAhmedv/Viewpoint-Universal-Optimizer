@@ -6,6 +6,7 @@ import pz.viewpoint.optimizer.hw.AdaptiveSoftHeap;
 import pz.viewpoint.optimizer.hw.BottleneckGovernor;
 import pz.viewpoint.optimizer.hw.HardwareProfiler;
 import pz.viewpoint.optimizer.hw.HardwareProfiler.HardwareSnapshot;
+import viewpoint.core.View;
 import viewpoint.platform.Pool;
 import zombie.characters.IsoPlayer;
 import zombie.iso.IsoGridSquare;
@@ -207,9 +208,12 @@ public final class OptimizerConfig {
         vramFreeFloorMiB = HardwareProfiler.VRAM_FREE_FLOOR_MIB[vram];
 
         // Axis 3: GPU
-        baseLod0Distance = HardwareProfiler.BASE_LOD0_DIST[gpu];
+        boolean keepLockedLod = lockLodDistances;
+        float savedBaseLod0 = baseLod0Distance;
+        float savedBaseLod1 = baseLod1Distance;
+        baseLod0Distance = keepLockedLod ? savedBaseLod0 : HardwareProfiler.BASE_LOD0_DIST[gpu];
         minLod0Distance = HardwareProfiler.MIN_LOD0_DIST[gpu];
-        baseLod1Distance = HardwareProfiler.BASE_LOD1_DIST[gpu];
+        baseLod1Distance = keepLockedLod ? savedBaseLod1 : HardwareProfiler.BASE_LOD1_DIST[gpu];
         minLod1Distance = HardwareProfiler.MIN_LOD1_DIST[gpu];
         baseShadowMaxDistance = HardwareProfiler.BASE_SHADOW_DIST[gpu];
         minShadowMaxDistance = HardwareProfiler.MIN_SHADOW_DIST[gpu];
@@ -404,13 +408,25 @@ public final class OptimizerConfig {
         t.start();
     }
 
+    public static boolean shouldAllowRoomOcclusion(boolean roomOcclusionOn, boolean vpFirstPersonEnabled) {
+        return roomOcclusionOn && vpFirstPersonEnabled;
+    }
+
+    private static boolean isViewFirstPersonEnabled() {
+        try {
+            return View.enabled;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     /**
      * Window/Door-Safe CPU Room Occlusion Culling (v3.0).
-     * Never culls props in exterior squares, squares with windows/doors, or perimeter squares
-     * directly adjacent to the outside — preventing any pop-in through DGVWindows3D/BasileDoors3D.
+     * Never culls props in Isometric mode (cutaway roofs expose interiors), exterior squares,
+     * squares with windows/doors, or perimeter squares directly adjacent to the outside.
      */
     public static boolean shouldCull(IsoObject obj) {
-        if (obj == null || !roomOcclusionEnabled) {
+        if (obj == null || !shouldAllowRoomOcclusion(roomOcclusionEnabled, isViewFirstPersonEnabled())) {
             return false;
         }
         IsoGridSquare sq = obj.getSquare();
