@@ -123,7 +123,14 @@ public final class DrsController {
     }
 
     public static int resolveEffectiveScalePct(int userRenderScale, int upscalerId, boolean irisOn, boolean fgOn) {
-        if (!OptimizerConfig.drsEnabled || irisOn) {
+        return resolveEffectiveScalePct(userRenderScale, upscalerId, irisOn, fgOn, true);
+    }
+
+    public static int resolveEffectiveScalePct(
+        int userRenderScale, int upscalerId, boolean irisOn, boolean fgOn, boolean vpFirstPersonEnabled
+    ) {
+        if (!OptimizerConfig.drsEnabled || irisOn || !vpFirstPersonEnabled) {
+            // Keep native resolution in Isometric view (!View.enabled) so uOcclusion/screen-space passes stay 1:1 aligned.
             return userRenderScale;
         }
         if (OptimizerConfig.drsFrameGenSafe && (fgOn || upscalerId == 2 || upscalerId == 3 || upscalerId == 1)) {

@@ -452,7 +452,7 @@ public final class BottleneckGovernor {
         cleanStreak = res.cleanStreak;
         vramEmergency = res.vramEmergency;
         if (vramEmergency) {
-            DrsTargetPool.evictInactiveTiers();
+            DrsTargetPool.requestEvictInactiveTiers();
         }
         if (!"NONE".equals(res.ladder)) {
             activeLadder = res.ladder;
@@ -725,7 +725,7 @@ public final class BottleneckGovernor {
             boolean overLiveDelta = committedMiB >= OptimizerConfig.watchdogHeapThresholdMiB && liveDeltaMiB >= OptimizerConfig.watchdogDeltaMiB;
             boolean lowPhysRam = freePhysMiB > 0L && freePhysMiB < OptimizerConfig.watchdogFreePhysFloorMiB && (deadMiB >= 512L || liveDeltaMiB >= 1024L);
             if (lowPhysRam) {
-                DrsTargetPool.evictInactiveTiers();
+                DrsTargetPool.requestEvictInactiveTiers();
                 UniversalStagingCache.sweepExpiredAggressive(System.nanoTime());
             }
             boolean shrinkTrigger = poolShrunk && committedMiB >= 3000L;

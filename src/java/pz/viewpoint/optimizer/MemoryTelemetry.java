@@ -507,7 +507,7 @@ public final class MemoryTelemetry {
         ensureAsyncWriterStarted();
         StringBuilder sb = new StringBuilder(1024);
         if (LOG_HEADER_QUEUED.compareAndSet(false, true)) {
-            sb.append("=== PZViewpointOptimizer v4.2.3 Universal Forensic Telemetry (")
+            sb.append("=== PZViewpointOptimizer v4.2.4 Universal Forensic Telemetry (")
               .append(LocalTime.now().format(TIME_FMT))
               .append(") ===\n")
               .append("[HW] ").append(OptimizerConfig.activeSnapshot.summary())

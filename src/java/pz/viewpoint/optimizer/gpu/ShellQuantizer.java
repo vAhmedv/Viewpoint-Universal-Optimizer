@@ -11,6 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
@@ -78,29 +80,69 @@ public final class ShellQuantizer {
         return b;
     }
 
+    public static void resetLatchForTest() {
+        latchedActive = null;
+        shellsQuantized.set(0L);
+    }
+
     public static String telemetrySummary() {
         long n = shellsQuantized.get();
         long savedMiB = bytesSaved.get() >> 20;
         return "shellQ=" + (isActive() ? n + "/-" + savedMiB + "M" : "OFF");
     }
 
+    private static final Pattern FAR_SHELL_STD_PATTERN = Pattern.compile(
+        "([ \\t]*)vLocal\\s*=\\s*vec3\\(\\s*-aPos\\.x\\s*,\\s*aPos\\.y\\s*,\\s*-aPos\\.z\\s*\\)\\s*;\\R"
+        + "[ \\t]*vPos\\s*=\\s*aPos\\s*\\+\\s*([^;]+);"
+    );
+
     public static String patchFarShellVertexShader(String name, String src) {
         if (!isActive() || src == null || name == null) {
             return src;
         }
-        boolean isIris = name.endsWith("far_shell_vertex.glsl");
-        if (!name.endsWith("far_shell.vert") && !isIris) {
+        String normName = name.replace('\\', '/');
+        boolean isIris = normName.endsWith("far_shell_vertex.glsl");
+        if (!normName.endsWith("far_shell.vert") && !isIris) {
             return src;
         }
-        if (src.contains("qPos = aPos * 0.00390625")) {
+        if (src.contains("qPos = aPos * 0.00390625") || src.contains("0.00390625")) {
             return src;
         }
-        String originExpr = isIris ? "shellOrigin.xyz" : "origin.xyz";
-        String target = "  vLocal = vec3(-aPos.x, aPos.y, -aPos.z);\n  vPos = aPos + " + originExpr + ";";
-        String targetCr = "  vLocal = vec3(-aPos.x, aPos.y, -aPos.z);\r\n  vPos = aPos + " + originExpr + ";";
-        String repl = "  vec3 qPos = aPos * 0.00390625;\n  vLocal = vec3(-qPos.x, qPos.y, -qPos.z);\n  vPos = qPos + " + originExpr + ";";
-        String patched = src.contains(targetCr) ? src.replace(targetCr, repl) : src.replace(target, repl);
-        if (!patched.equals(src) && loggedShaderPatch.compareAndSet(false, true)) {
+
+        String patched = src;
+        Matcher m = FAR_SHELL_STD_PATTERN.matcher(src);
+        if (m.find()) {
+            String indent = m.group(1);
+            String originExpr = m.group(2).trim();
+            String repl = Matcher.quoteReplacement(
+                indent + "vec3 qPos = aPos * 0.00390625;\n"
+                + indent + "vLocal = vec3(-qPos.x, qPos.y, -qPos.z);\n"
+                + indent + "vPos = qPos + " + originExpr + ";"
+            );
+            patched = m.replaceFirst(repl);
+        } else {
+            // Custom ShaderPack fallback: scale every runtime aPos read inside void main()/fetchFarShell()
+            int fnIdx = src.indexOf("fetchFarShell");
+            if (fnIdx < 0) fnIdx = src.indexOf("void main");
+            if (fnIdx >= 0) {
+                int brace = src.indexOf('{', fnIdx);
+                if (brace >= 0) {
+                    String head = src.substring(0, brace + 1);
+                    String body = src.substring(brace + 1).replaceAll("\\baPos\\b", "(aPos * 0.00390625)");
+                    patched = head + body;
+                }
+            }
+        }
+
+        if (!patched.contains("0.00390625")) {
+            // Fail safe: never upload 256x fixed-point shorts if shader scaling could not be verified
+            if (shellsQuantized.get() == 0L) {
+                latchedActive = Boolean.FALSE;
+            }
+            System.err.println("[PZViewpointOptimizer][ShellQ] Could not patch shader '" + name + "', falling back to 40B vanilla shell vertices.");
+            return src;
+        }
+        if (loggedShaderPatch.compareAndSet(false, true)) {
             System.out.println("[PZViewpointOptimizer] Patched " + name + ": 28B quantized shell vertices active (30% Shell VRAM saved)");
         }
         return patched;

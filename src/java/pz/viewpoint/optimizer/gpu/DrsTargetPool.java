@@ -6,10 +6,13 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import pz.viewpoint.optimizer.OptimizerConfig;
 import pz.viewpoint.optimizer.hw.HardwareProfiler;
+import viewpoint.core.View;
 import viewpoint.platform.IrisPacks;
 import viewpoint.platform.Pipeline;
 import viewpoint.render.FrameContext;
@@ -76,13 +79,23 @@ public final class DrsTargetPool {
 
         void destroyGl() {
             if (width == 0) return;
-            GL11.glDeleteTextures(new int[] { viewDepth, term, edges, occlusion });
-            GL30.glDeleteFramebuffers(levelFbo);
-            GL30.glDeleteFramebuffers(new int[] { termFbo, occlusionFbo });
+            int[] texs = { viewDepth, term, edges, occlusion };
+            for (int t : texs) {
+                if (t != 0) GL11.glDeleteTextures(t);
+            }
+            for (int fbo : levelFbo) {
+                if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
+            }
+            if (termFbo != 0) GL30.glDeleteFramebuffers(termFbo);
+            if (occlusionFbo != 0) GL30.glDeleteFramebuffers(occlusionFbo);
+            viewDepth = term = edges = occlusion = termFbo = occlusionFbo = 0;
+            java.util.Arrays.fill(levelFbo, 0);
             width = height = 0;
         }
     }
 
+    private static final Object POOL_LOCK = new Object();
+    private static final AtomicBoolean PENDING_EVICT = new AtomicBoolean(false);
     private static final Map<Long, TargetBundle> TARGET_CACHE = new LinkedHashMap<>(4, 0.75f, true);
     private static final Map<Long, IndirectBundle> INDIRECT_CACHE = new LinkedHashMap<>(4, 0.75f, true);
 
@@ -126,7 +139,42 @@ public final class DrsTargetPool {
     }
 
     public static int cachedTierCount() {
-        return TARGET_CACHE.size();
+        synchronized (POOL_LOCK) {
+            return TARGET_CACHE.size();
+        }
+    }
+
+    public static boolean isPendingEvictRequested() {
+        return PENDING_EVICT.get();
+    }
+
+    /**
+     * Thread-safe eviction request callable from MAIN/Lua tick threads without touching OpenGL.
+     */
+    public static void requestEvictInactiveTiers() {
+        PENDING_EVICT.set(true);
+    }
+
+    private static boolean hasGlContext() {
+        try {
+            return GL.getCapabilities() != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void flushPendingEvictOnGlThread() {
+        if (PENDING_EVICT.get() && hasGlContext() && PENDING_EVICT.compareAndSet(true, false)) {
+            evictInactiveTiers();
+        }
+    }
+
+    private static boolean isViewFirstPersonEnabled() {
+        try {
+            return View.enabled;
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     private static long key(int w, int h) {
@@ -157,6 +205,7 @@ public final class DrsTargetPool {
     }
 
     public static boolean fitWithDrs(FrameContext frame, Object targetsObj, Object frameEndObj, Object temporalObj) {
+        flushPendingEvictOnGlThread();
         boolean irisOn = IrisPacks.active() != null;
         if (!OptimizerConfig.drsEnabled || irisOn) {
             if (irisOn) {
@@ -176,8 +225,9 @@ public final class DrsTargetPool {
 
             Pipeline pipe = frame.pipeline;
             boolean upscaled = fFc_upscaled.getBoolean(frame);
+            boolean vpFirstPerson = isViewFirstPersonEnabled();
             int effScalePct = DrsController.resolveEffectiveScalePct(
-                pipe.renderScale, pipe.upscaler, false, DrsController.isFrameGenActive()
+                pipe.renderScale, pipe.upscaler, false, DrsController.isFrameGenActive(), vpFirstPerson
             );
 
             float scaleDenom = (pipe.upscaler != 0) ? Math.max((float) effScalePct, 100.0F) : 100.0F;
@@ -307,7 +357,10 @@ public final class DrsTargetPool {
 
     @SuppressWarnings("unchecked")
     public static boolean enterTargetsEnsure(Object targetsObj, int w, int h, int histW, int histH, int cloudShare) {
-        if (!OptimizerConfig.drsEnabled || getMaxCachedTiers() <= 0 || targetsObj == null) {
+        flushPendingEvictOnGlThread();
+        boolean irisOn = false;
+        try { irisOn = IrisPacks.active() != null; } catch (Throwable ignored) {}
+        if (!OptimizerConfig.drsEnabled || irisOn || getMaxCachedTiers() <= 0 || targetsObj == null) {
             releaseAllTargets();
             return false;
         }
@@ -336,7 +389,10 @@ public final class DrsTargetPool {
             long curKey = key(curW, curH);
             long reqKey = key(w, h);
 
-            TargetBundle cached = TARGET_CACHE.remove(reqKey);
+            TargetBundle cached;
+            synchronized (POOL_LOCK) {
+                cached = TARGET_CACHE.remove(reqKey);
+            }
             if (cached != null) {
                 TargetBundle saved = captureTargetBundle(targetsObj, true);
                 putBoundedTargetCache(curKey, saved);
@@ -438,31 +494,47 @@ public final class DrsTargetPool {
     }
 
     public static void evictInactiveTiers() {
+        if (!hasGlContext()) {
+            PENDING_EVICT.set(true);
+            return;
+        }
         releaseAllTargets();
         releaseAllIndirect();
     }
 
     public static void releaseAllTargets() {
-        Iterator<TargetBundle> it = TARGET_CACHE.values().iterator();
-        while (it.hasNext()) {
-            it.next().destroyGl();
-            it.remove();
+        synchronized (POOL_LOCK) {
+            if (TARGET_CACHE.isEmpty()) {
+                return;
+            }
+            if (!hasGlContext()) {
+                PENDING_EVICT.set(true);
+                return;
+            }
+            Iterator<TargetBundle> it = TARGET_CACHE.values().iterator();
+            while (it.hasNext()) {
+                it.next().destroyGl();
+                it.remove();
+            }
         }
     }
 
     private static void putBoundedTargetCache(long k, TargetBundle b) {
         int cap = getMaxCachedTiers();
-        if (cap <= 0) {
-            b.destroyGl();
-            return;
+        synchronized (POOL_LOCK) {
+            if (cap <= 0) {
+                if (hasGlContext()) b.destroyGl();
+                else PENDING_EVICT.set(true);
+                return;
+            }
+            while (TARGET_CACHE.size() >= cap && !TARGET_CACHE.isEmpty()) {
+                Iterator<Map.Entry<Long, TargetBundle>> it = TARGET_CACHE.entrySet().iterator();
+                Map.Entry<Long, TargetBundle> eldest = it.next();
+                eldest.getValue().destroyGl();
+                it.remove();
+            }
+            TARGET_CACHE.put(k, b);
         }
-        while (TARGET_CACHE.size() >= cap && !TARGET_CACHE.isEmpty()) {
-            Iterator<Map.Entry<Long, TargetBundle>> it = TARGET_CACHE.entrySet().iterator();
-            Map.Entry<Long, TargetBundle> eldest = it.next();
-            eldest.getValue().destroyGl();
-            it.remove();
-        }
-        TARGET_CACHE.put(k, b);
     }
 
     private static SharedHistory captureSharedHistory(Object t, int hw, int hh) throws Exception {
@@ -614,7 +686,10 @@ public final class DrsTargetPool {
     }
 
     public static boolean enterIndirectFit(Object indObj, int w, int h) {
-        if (!OptimizerConfig.drsEnabled || getMaxCachedTiers() <= 0 || indObj == null) {
+        flushPendingEvictOnGlThread();
+        boolean irisOn = false;
+        try { irisOn = IrisPacks.active() != null; } catch (Throwable ignored) {}
+        if (!OptimizerConfig.drsEnabled || irisOn || getMaxCachedTiers() <= 0 || indObj == null) {
             releaseAllIndirect();
             return false;
         }
@@ -630,7 +705,10 @@ public final class DrsTargetPool {
             long reqKey = key(w, h);
             IndirectBundle curBundle = captureIndirectBundle(indObj, curW, curH);
 
-            IndirectBundle cached = INDIRECT_CACHE.remove(reqKey);
+            IndirectBundle cached;
+            synchronized (POOL_LOCK) {
+                cached = INDIRECT_CACHE.remove(reqKey);
+            }
             if (cached != null) {
                 putBoundedIndirectCache(curKey, curBundle);
                 applyIndirectBundle(indObj, cached);
@@ -660,26 +738,38 @@ public final class DrsTargetPool {
     }
 
     public static void releaseAllIndirect() {
-        Iterator<IndirectBundle> it = INDIRECT_CACHE.values().iterator();
-        while (it.hasNext()) {
-            it.next().destroyGl();
-            it.remove();
+        synchronized (POOL_LOCK) {
+            if (INDIRECT_CACHE.isEmpty()) {
+                return;
+            }
+            if (!hasGlContext()) {
+                PENDING_EVICT.set(true);
+                return;
+            }
+            Iterator<IndirectBundle> it = INDIRECT_CACHE.values().iterator();
+            while (it.hasNext()) {
+                it.next().destroyGl();
+                it.remove();
+            }
         }
     }
 
     private static void putBoundedIndirectCache(long k, IndirectBundle b) {
         int cap = getMaxCachedTiers();
-        if (cap <= 0) {
-            b.destroyGl();
-            return;
+        synchronized (POOL_LOCK) {
+            if (cap <= 0) {
+                if (hasGlContext()) b.destroyGl();
+                else PENDING_EVICT.set(true);
+                return;
+            }
+            while (INDIRECT_CACHE.size() >= cap && !INDIRECT_CACHE.isEmpty()) {
+                Iterator<Map.Entry<Long, IndirectBundle>> it = INDIRECT_CACHE.entrySet().iterator();
+                Map.Entry<Long, IndirectBundle> eldest = it.next();
+                eldest.getValue().destroyGl();
+                it.remove();
+            }
+            INDIRECT_CACHE.put(k, b);
         }
-        while (INDIRECT_CACHE.size() >= cap && !INDIRECT_CACHE.isEmpty()) {
-            Iterator<Map.Entry<Long, IndirectBundle>> it = INDIRECT_CACHE.entrySet().iterator();
-            Map.Entry<Long, IndirectBundle> eldest = it.next();
-            eldest.getValue().destroyGl();
-            it.remove();
-        }
-        INDIRECT_CACHE.put(k, b);
     }
 
     private static IndirectBundle captureIndirectBundle(Object indObj, int w, int h) throws Exception {

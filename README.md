@@ -1,4 +1,4 @@
-# PZViewpointOptimizer (v4.2.3 Universal)
+# PZViewpointOptimizer (v4.2.4 Universal)
 
 Open-source, zero-asset **Java 25 + OpenGL 4.3 Compute + ByteBuddy (ZombieBuddy)** performance, VRAM, peak-RAM, and CPU optimization layer for **Project Zomboid Build 42** + **Project Viewpoint**.
 
@@ -196,7 +196,11 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Version History (v4.x)
 
-- **v4.2.3 (Current):**
+- **v4.2.4 (Current):**
+  - **Thread-Safe VRAM Pressure Protection (`DrsTargetPool`, `BottleneckGovernor`):** Fixed crashes triggered when `VRAM Pressure Protection` or low-RAM sweeps evicted `DrsTargetPool` textures/FBOs from the `MAIN` tick thread instead of the OpenGL `RenderThread`; added atomic eviction deferral (`requestEvictInactiveTiers` -> `flushPendingEvictOnGlThread`) and `POOL_LOCK` synchronization.
+  - **Isometric View / `VPIsometricLighting` Shadows & AO Compatibility (`GpuCullDispatcher`, `DrsController`, `DrsTargetPool`):** Disabled `uShadowCullEnabled` in isometric mode (`!View.enabled`) so small/distant props keep shadows, and locked DRS effective render scale to native `100%` in isometric mode so screen-space `uOcclusion` (`IndirectPass`) stays pixel-aligned with `Somber` and native isometric passes.
+  - **Custom ShaderPack-Safe `ShellQuantizer`:** Replaced rigid string matching in `patchFarShellVertexShader()` with whitespace/CRLF-tolerant regex and custom-pack `fetchFarShell`/`main` scaling, plus automatic fail-safe disable back to `40B` vertices if a shader cannot be verified (preventing 256x scaled far buildings/fences).
+- **v4.2.3:**
   - **Terrain Relief (`Pool.RELIEF`) & Viewpoint Pool Compatibility Fixes:** Fixed `Pool.RELIEF` getting capped down to `64–96 MiB` on low/APU tiers (which caused `viewpoint.far.Relief` to reject the `~96 MiB` map relief field and deactivate **Terrain relief** in-game). Enforced a `>= 192 MiB` minimum floor (`{ 192, 192, 224, 256, 256 }`) and raised `Pool.TEXTURE_PACKS`, `Pool.FLOORS`, `Pool.SHELL`, `Pool.CORPSES`, `Pool.MODEL_MESHES`, `Pool.CPU`, and `Pool.FAR` to meet Viewpoint's minimums and preserve dynamic `Pool.raise()` headroom for 300+ modlists.
   - **Upgraded 4-Axis Hardware Profiler (`HardwareProfiler.java`, `GlBackend.java`):**
     - Fixed stock PZ `-Xmx3072m` / `-Xmx4096m` JVM heaps forcing `16–32 GB` PCs into `TIER_POTATO` (`512px` textures / tiny pools).
@@ -229,7 +233,7 @@ Every run writes a live, asynchronous zero-stutter diagnostic log to `%USERPROFI
 
 ## Türkçe Özet / Kılavuz
 
-**PZViewpointOptimizer (v4.2.3 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
+**PZViewpointOptimizer (v4.2.4 Universal)**, **Project Zomboid Build 42 + Project Viewpoint** için hiçbir üçüncü parti model/doku barındırmadan çalışma anında çalışan, açık kaynaklı kapsamlı bir **RAM / VRAM / CPU / FPS optimizasyon modudur**.
 
 - **Kurulum Sırası (Yalnızca Client):** `ZombieBuddy` -> `Viewpoint` -> `PZViewpointOptimizer`
 - **Öne Çıkan Özellikler:**

@@ -149,6 +149,10 @@ public final class GpuCullDispatcher {
         return (subPixelEnabled && vpFirstPersonEnabled) ? configuredRatio : 0.0f;
     }
 
+    public static boolean resolveEffectiveShadowCullEnabled(boolean configuredShadowCull, boolean vpFirstPersonEnabled) {
+        return configuredShadowCull && vpFirstPersonEnabled;
+    }
+
     private static boolean isViewFirstPersonEnabled() {
         try {
             return View.enabled;
@@ -166,6 +170,7 @@ public final class GpuCullDispatcher {
         if (glReadyNotified.compareAndSet(false, true)) {
             UniversalHooks.onGlContextReady();
         }
+        DrsTargetPool.flushPendingEvictOnGlThread();
         long now = System.nanoTime();
         if (now - lastSmoothStepNanos >= 8_000_000L) {
             lastSmoothStepNanos = now;
@@ -234,7 +239,7 @@ public final class GpuCullDispatcher {
             GL20.glUniform1f(uLod0DistLoc, resolveEffectiveLod0(OptimizerConfig.lod0Distance, vpFirstPerson));
             GL20.glUniform1f(uLod1DistLoc, resolveEffectiveLod1(OptimizerConfig.lod1Distance, vpFirstPerson));
             GL20.glUniform1i(uIsShadowPassLoc, isShadowPass ? 1 : 0);
-            GL20.glUniform1i(uShadowCullEnabledLoc, OptimizerConfig.shadowCullingEnabled ? 1 : 0);
+            GL20.glUniform1i(uShadowCullEnabledLoc, resolveEffectiveShadowCullEnabled(OptimizerConfig.shadowCullingEnabled, vpFirstPerson) ? 1 : 0);
             GL20.glUniform1f(uShadowMinSizeLoc, OptimizerConfig.shadowMinPropSize);
             GL20.glUniform1f(uShadowMaxDistLoc, OptimizerConfig.shadowMaxDistance);
             GL20.glUniform1i(uIsOutlinePassLoc, (isOutlinePass || getProgramPassKind(program) == PASS_OUTLINE) ? 1 : 0);
